@@ -24,7 +24,9 @@ expansion:
   max_depth: 2
   inactive_after_days: 7
 ai:
-  model: claude-haiku-5-5
+  provider: gemini                 # anthropic | gemini
+  model: gemini-3.5-flash-lite     # với anthropic: claude-haiku-5-5
+  min_interval_seconds: 6          # gói miễn phí giới hạn số lần gọi/phút
   daily_budget: 300
   canonical_batch_size: 50
   relevance_threshold: 0.45
