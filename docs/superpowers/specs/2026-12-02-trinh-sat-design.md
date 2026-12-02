@@ -240,7 +240,9 @@ Mỗi bước chỉ chọn những bài có `status` phù hợp, nên lượt b�
 Bài bản sao **vẫn được lưu** nhưng: không có liên kết riêng, không được tính vào độ nóng, dùng lại thực thể của bài gốc, không gửi AI.
 
 ### 8.3 Ngày giờ
-- Nguồn theo thứ tự ưu tiên: meta `article:published_time` / `itemprop=datePublished` trên trang → `pubDate` trong RSS (với bài từ Trends: thời điểm từ khóa lên hot) → ngày do trafilatura tìm được (thường chỉ có ngày, không có giờ).
+- Giờ đăng trên trang, theo thứ tự: meta `article:published_time` → `itemprop=datePublished` → meta `pubdate`/`publishdate` → JSON-LD `datePublished` → `<time datetime>` (các báo Việt như VnExpress, Dân trí, VietNamNet chỉ có ba nguồn sau).
+- Bài từ Google News: giờ trên trang → `pubDate` trong RSS → ngày do trafilatura tìm được (thường chỉ có ngày).
+- Bài từ Trends: giờ trên trang → ngày do trafilatura tìm được → thời điểm từ khóa lên hot (chỉ là phương án cuối, vì không phải giờ đăng bài).
 - Hỗ trợ: RFC822 (`Mon, 02 Dec 2026 01:30:00 GMT`), ISO 8601, `Thứ hai, 2/12/2026, 08:30 (GMT+7)`, `02/12/2026 08:30`, tương đối (`2 giờ trước`, `hôm qua`) tính từ thời điểm tải.
 - Chuỗi không có múi giờ → hiểu là `Asia/Ho_Chi_Minh`. Luôn hiểu `dd/mm/yyyy`.
 - Ngày ở tương lai quá 1 giờ hoặc trước năm 2000 → coi là không hợp lệ, chuyển sang nguồn kế tiếp.
