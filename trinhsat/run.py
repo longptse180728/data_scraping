@@ -16,6 +16,12 @@ from dotenv import load_dotenv
 from trinhsat.config import Config, load_config
 from trinhsat.google_http import GoogleBlocked
 from trinhsat.keywords import order_keywords
+from trinhsat.embeddings import article_text, cosine
+from trinhsat.entities.llm import (CANON_SYSTEM, TOPICS_SYSTEM, Budget, BudgetedLlm, BudgetExhausted, CanonicalOut,
+                                   TopicsOut, call_json, canon_prompt, topics_prompt)
+from trinhsat.expander import over_cap, pick_expansions
+from trinhsat.graph import LinkCandidate, select_links, weighted_jaccard
+from trinhsat.textnorm import nfc
 import traceback
 
 from trinhsat.cleaning.pipeline import Rejected, clean_raw
@@ -23,7 +29,8 @@ from trinhsat.cleaning.pipeline import Rejected, clean_raw
 log = logging.getLogger("trinhsat")
 
 STAT_KEYS = ["trends", "trend_news_new", "keywords_called", "news_new", "fetched_ok", "no_fulltext",
-             "unresolved", "failed", "articles_new", "articles_updated", "dup_url", "dup_hash", "quarantined"]
+             "unresolved", "failed", "articles_new", "articles_updated", "dup_url", "dup_hash", "quarantined",
+             "enriched", "near_dup", "enrich_failed", "ai_calls", "linked", "keywords_added"]
 
 
 class LockHeld(Exception):
@@ -48,7 +55,8 @@ def run_lock(path: Path, stale_seconds: int = 3 * 3600, now=time.time):
 
 class Pipeline:
     def __init__(self, *, db, cfg: Config, trends_fetch, news_fetch, resolver, fetcher, extractor,
-                 sleep=time.sleep, now=lambda: datetime.now(timezone.utc), rand=random.uniform):
+                 sleep=time.sleep, now=lambda: datetime.now(timezone.utc), rand=random.uniform,
+                 embedder=None, llm=None, ner=None):
         self.db = db
         self.cfg = cfg
         self.trends_fetch = trends_fetch
@@ -62,6 +70,9 @@ class Pipeline:
         self.stats: dict[str, int] = {}
         self.warnings: list[str] = []
         self.blocked = False
+        self.embedder = embedder
+        self.llm = llm
+        self.ner = ner
 
     def warn(self, code: str) -> None:
         log.warning("cảnh báo: %s", code)
@@ -171,6 +182,114 @@ class Pipeline:
                 self.stats["quarantined"] += 1
             self.db.mark_cleaned(raw["id"])
 
+    # --- Kế hoạch 3: sơ đồ tri thức ---
+    def _enrich_one(self, r: dict, vec) -> None:
+        self.db.set_embedding(r["id"], vec)
+        dup = r["duplicate_of"]
+        if dup is None:
+            near = self.db.nearest_original(r["id"], vec, r["published_at"], self.cfg.dedup.near_dup_window_days)
+            if near is not None and near[1] >= self.cfg.dedup.near_dup_cosine:
+                self.db.set_near_duplicate(r["id"], near[0], near[1])
+                dup = near[0]
+                self.stats["near_dup"] += 1
+        if dup is None:
+            self.db.replace_ner_mentions(r["id"], self.ner(f"{r['title']}\n{r['body']}"))
+        else:
+            self.db.clear_mentions(r["id"])
+        self.db.set_article_status(r["id"], "enriched")
+        self.stats["enriched"] += 1
+
+    def step_enrich(self) -> None:
+        rows = self.db.articles_to_enrich(self.cfg.crawl.max_fetch_per_run)
+        for i in range(0, len(rows), 16):
+            batch = rows[i : i + 16]
+            vecs = self.embedder.encode([article_text(r["title"], r["body"]) for r in batch])
+            for r, v in zip(batch, vecs):
+                try:
+                    self._enrich_one(r, v)
+                except Exception as e:
+                    if type(e).__module__.startswith("psycopg"):
+                        raise
+                    log.exception("Lỗi khi làm giàu bài %s", r["id"])
+                    self.stats["enrich_failed"] += 1
+
+    def _canonicalize(self, llm) -> None:
+        while True:
+            pending = self.db.pending_entities(self.cfg.ai.canonical_batch_size)
+            if not pending:
+                return
+            ids = {p["id"] for p in pending}
+            out = call_json(llm, CANON_SYSTEM, canon_prompt(pending), CanonicalOut)
+            if out is not None:
+                for it in out.canonical:
+                    if it.id in ids:
+                        self.db.apply_canonical(it.id, nfc(it.name).strip(), it.type)
+            self.db.mark_entities_done(list(ids))
+
+    def _ai_articles(self, llm, budget: Budget) -> None:
+        for kw in self.db.keywords_missing_embedding():
+            self.db.set_keyword_embedding(kw["id"], self.embedder.encode([kw["term"]])[0])
+        seeds = self.db.seed_embeddings()
+        for a in self.db.articles_for_ai(self.cfg.crawl.max_fetch_per_run):
+            relevance = max((cosine(a["embedding"], s) for s in seeds), default=0.0)
+            if relevance < self.cfg.ai.relevance_threshold:
+                self.db.set_ai_status(a["id"], "skipped")
+                continue
+            if budget.left <= 0:
+                self.db.set_ai_status(a["id"], "queued")
+                continue
+            out = call_json(llm, TOPICS_SYSTEM, topics_prompt(a["title"], a["body"]), TopicsOut)
+            if out is None:
+                self.db.set_ai_status(a["id"], "queued")
+                continue
+            items = ([(t, "TOPIC") for t in out.topics] + [(e, "EVENT") for e in out.events]
+                     + [(x.name, x.type) for x in out.entities])
+            self.db.add_llm_mentions(a["id"], items)
+            self.db.set_ai_status(a["id"], "done")
+
+    def step_ai(self) -> None:
+        day = self.now().date()
+        budget = Budget(self.db.ai_calls_today(day), self.cfg.ai.daily_budget)
+        start = budget.used
+        llm = BudgetedLlm(self.llm, budget, lambda: self.db.add_ai_call(day))
+        try:
+            if budget.left > 0:
+                self._canonicalize(llm)
+            self._ai_articles(llm, budget)
+        except BudgetExhausted:
+            log.info("Hết ngân sách AI hôm nay")
+        self.stats["ai_calls"] += budget.used - start
+
+    def step_link(self) -> None:
+        L = self.cfg.links
+        for r in self.db.articles_to_link(self.cfg.crawl.max_fetch_per_run):
+            if r["duplicate_of"] is None:
+                sem = {k: v for k, v in self.db.semantic_neighbors(r["id"], L.semantic_top_k).items()
+                       if v >= L.semantic_min_cosine}
+                cands = set(sem) | set(self.db.entity_neighbors(r["id"]))
+                weights = self.db.entity_weights([r["id"], *cands]) if cands else {}
+                mine = weights.get(r["id"], {})
+                links = select_links(
+                    [LinkCandidate(c, weighted_jaccard(mine, weights.get(c, {})), sem.get(c, 0.0)) for c in cands],
+                    L.min_strength, L.max_per_article)
+                self.db.replace_article_links(r["id"], links)
+                self.stats["linked"] += 1
+            self.db.set_article_status(r["id"], "linked")
+
+    def step_graph(self) -> None:
+        self.db.refresh_graph_views()
+        now = self.now()
+        E = self.cfg.expansion
+        picks = pick_expansions(self.db.expansion_candidates(200), self.db.keyword_terms(), E.per_run,
+                                E.per_day - self.db.auto_created_on(now.date()), E.max_depth)
+        for pick in picks:
+            if self.db.add_auto_keyword(pick["term"], pick["parent_id"], pick["depth"]):
+                self.stats["keywords_added"] += 1
+        self.db.apply_auto_lifecycle(now, E.inactive_after_days)
+        drop = over_cap(self.db.active_keyword_rows(), self.cfg.crawl.max_active_keywords)
+        if drop:
+            self.db.deactivate_keywords(drop)
+
     def _check_size(self) -> int | None:
         size = self.db.db_size_bytes()
         st = self.cfg.storage
@@ -189,6 +308,12 @@ class Pipeline:
             self.step_news(max_keywords, limit)
             self.step_fetch()
             self.step_clean()
+            if self.embedder is not None:
+                self.step_enrich()
+                if self.llm is not None:
+                    self.step_ai()
+                self.step_link()
+                self.step_graph()
             size = self._check_size()
             status = "blocked" if self.blocked else ("partial" if self.warnings else "ok")
             return status
@@ -224,7 +349,7 @@ def parse_args(argv=None):
     return ap.parse_args(argv)
 
 
-def build_pipeline(cfg: Config, client: httpx.Client, db) -> Pipeline:
+def build_pipeline(cfg: Config, client: httpx.Client, db, *, embedder=None, llm=None, ner=None) -> Pipeline:
     from trinhsat.extractor import extract
     from trinhsat.feeds import fetch_news
     from trinhsat.fetcher import Fetcher
@@ -236,7 +361,8 @@ def build_pipeline(cfg: Config, client: httpx.Client, db) -> Pipeline:
     return Pipeline(db=db, cfg=cfg,
                     trends_fetch=lambda: fetch_trends(client, cfg.trends.url),
                     news_fetch=lambda term: fetch_news(client, term, cfg.rss),
-                    resolver=resolve, fetcher=fetcher, extractor=extract)
+                    resolver=resolve, fetcher=fetcher, extractor=extract,
+                    embedder=embedder, llm=llm, ner=ner)
 
 
 def main(argv=None) -> int:
@@ -248,13 +374,23 @@ def main(argv=None) -> int:
         with run_lock(Path("run.lock")):
             headers = {"User-Agent": cfg.fetch.user_agent, "Accept-Language": "vi,en;q=0.5"}
             with httpx.Client(headers=headers, timeout=cfg.fetch.timeout_seconds, follow_redirects=True) as client:
+                embedder = llm = ner = None
                 if args.dry_run:
                     from trinhsat.memdb import MemoryDb
                     db = MemoryDb()
                 else:
                     from trinhsat.db import Db
+                    from trinhsat.embeddings import BgeM3Embedder
+                    from trinhsat.entities.ner import extract_entities
                     db = Db.connect(os.environ["SUPABASE_DB_URL"])
-                p = build_pipeline(cfg, client, db)
+                    embedder = BgeM3Embedder(cfg.embeddings.model)
+                    ner = extract_entities
+                    if os.environ.get("ANTHROPIC_API_KEY"):
+                        from trinhsat.entities.llm import AnthropicLlm
+                        llm = AnthropicLlm(cfg.ai.model)
+                    else:
+                        log.warning("Chưa có ANTHROPIC_API_KEY: bỏ qua bước AI")
+                p = build_pipeline(cfg, client, db, embedder=embedder, llm=llm, ner=ner)
                 status = p.run(max_keywords=args.max_keywords, limit=args.limit)
                 log.info("Kết thúc lượt chạy: %s %s", status, json.dumps(p.stats, ensure_ascii=False))
                 if args.dry_run:
