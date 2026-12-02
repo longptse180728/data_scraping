@@ -1,0 +1,22 @@
+# Bí mật
+.env
+.env.*
+!.env.example
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+*.egg-info/
+
+# Chạy
+logs/
+run.lock
+
+# Web
+web/config.js
+
+# Claude Code (skill tải về và cấu hình máy cục bộ)
+.claude/
