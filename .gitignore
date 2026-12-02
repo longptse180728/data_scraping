@@ -20,3 +20,6 @@ web/config.js
 
 # Claude Code (skill tải về và cấu hình máy cục bộ)
 .claude/
+
+# taste-skill (thư mục làm việc của script)
+.taste-skill/

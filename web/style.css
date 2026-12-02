@@ -95,8 +95,10 @@ input[type="search"]::placeholder { color: var(--muted); }
 
 /* ---------- khổ hẹp */
 @media (max-width: 1100px) {
-  .layout { grid-template-columns: var(--panel) minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; }
-  .right { grid-column: 1 / -1; border-left: 0; border-top: 1px solid var(--line); }
+  /* trang cuộn dọc: bản đồ và bộ lọc cao cố định, chi tiết bên dưới (không đè lên bộ lọc khi có nhiều bài) */
+  .layout { height: auto; grid-template-columns: var(--panel) minmax(0, 1fr); grid-template-rows: 72svh auto; }
+  .left { min-height: 0; }
+  .right { grid-column: 1 / -1; border-left: 0; border-top: 1px solid var(--line); overflow: visible; }
 }
 @media (max-width: 767px) {
   .layout { display: flex; flex-direction: column; height: auto; }

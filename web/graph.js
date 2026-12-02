@@ -28,9 +28,26 @@ export function normalizeArticles(data) {
   };
 }
 
-export function buildGraph(Graph, data, { layer = "press", rand = Math.random } = {}) {
+// Nút không có liên kết bị bố cục đẩy ra thành một vòng lớn che các cụm: chỉ giữ maxIsolated nút nóng nhất.
+function keepNodes(data, maxIsolated) {
+  const ids = new Set(data.nodes.map((n) => String(n.id)));
+  const linked = new Set();
+  for (const e of data.edges) {
+    const s = String(e.source);
+    const t = String(e.target);
+    if (s !== t && ids.has(s) && ids.has(t)) { linked.add(s); linked.add(t); }
+  }
+  const isolated = data.nodes.filter((n) => !linked.has(String(n.id)))
+    .sort((a, b) => (b.hot ?? 0) - (a.hot ?? 0))
+    .slice(0, maxIsolated)
+    .map((n) => String(n.id));
+  const keep = new Set([...linked, ...isolated]);
+  return data.nodes.filter((n) => keep.has(String(n.id)));
+}
+
+export function buildGraph(Graph, data, { layer = "press", rand = Math.random, maxIsolated = 40 } = {}) {
   const g = new Graph({ type: "undirected", multi: false });
-  for (const n of data.nodes) {
+  for (const n of keepNodes(data, maxIsolated)) {
     const t = layer === "search" ? n.search : n.hot;
     g.addNode(String(n.id), {
       label: n.label,

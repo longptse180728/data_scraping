@@ -64,3 +64,16 @@ test("normalizeArticles", () => {
   const d = normalizeArticles({ nodes: [{ id: "u1", label: "A", degree: 4 }, { id: "u2", label: "B", degree: 1 }], edges: [] });
   assert.deepEqual(d.nodes.map((n) => [n.hot, n.type, n.search]), [[1, "ARTICLE", null], [0.25, "ARTICLE", null]]);
 });
+
+test("buildGraph giữ mọi nút có liên kết, chỉ giữ maxIsolated nút đứng riêng nóng nhất", () => {
+  const data = {
+    nodes: [
+      { id: 1, label: "A", hot: 0.1 }, { id: 2, label: "B", hot: 0.2 },
+      { id: 3, label: "C", hot: 0.9 }, { id: 4, label: "D", hot: 0.5 }, { id: 5, label: "E", hot: 0.3 },
+    ],
+    edges: [{ source: 1, target: 2, weight: 1 }, { source: 4, target: 99, weight: 1 }],
+  };
+  const g = buildGraph(FakeGraph, data, { rand: () => 0, maxIsolated: 2 });
+  assert.deepEqual([...g.nodes.keys()].sort(), ["1", "2", "3", "4"]);
+  assert.equal(g.size, 1);
+});
