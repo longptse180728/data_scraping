@@ -19,6 +19,7 @@ from trinhsat.keywords import order_keywords
 from trinhsat.embeddings import article_text, cosine
 from trinhsat.entities.llm import (CANON_SYSTEM, TOPICS_SYSTEM, Budget, BudgetedLlm, BudgetExhausted, CanonicalOut,
                                    TopicsOut, call_json, canon_prompt, topics_prompt)
+from trinhsat.entities.ner import clean_entity_name
 from trinhsat.expander import over_cap, pick_expansions
 from trinhsat.graph import LinkCandidate, select_links, weighted_jaccard
 from trinhsat.textnorm import nfc
@@ -222,8 +223,9 @@ class Pipeline:
             out = call_json(llm, CANON_SYSTEM, canon_prompt(pending), CanonicalOut)
             if out is not None:
                 for it in out.canonical:
-                    if it.id in ids:
-                        self.db.apply_canonical(it.id, nfc(it.name).strip(), it.type)
+                    name = clean_entity_name(it.name) if it.type in ("PERSON", "ORG", "LOC") else nfc(it.name).strip()
+                    if it.id in ids and name:
+                        self.db.apply_canonical(it.id, name, it.type)
             self.db.mark_entities_done(list(ids))
 
     def _ai_articles(self, llm, budget: Budget) -> None:
@@ -242,8 +244,9 @@ class Pipeline:
             if out is None:
                 self.db.set_ai_status(a["id"], "queued")
                 continue
+            entities = [(clean_entity_name(x.name), x.type) for x in out.entities]
             items = ([(t, "TOPIC") for t in out.topics] + [(e, "EVENT") for e in out.events]
-                     + [(x.name, x.type) for x in out.entities])
+                     + [(n, t) for n, t in entities if n])
             self.db.add_llm_mentions(a["id"], items)
             self.db.set_ai_status(a["id"], "done")
 
@@ -283,6 +286,7 @@ class Pipeline:
             self.db.set_article_status(r["id"], "linked")
 
     def step_graph(self) -> None:
+        self.db.merge_duplicate_names()  # vd. "Nga"/PERSON và "Nga"/LOC trước khi tính độ nóng
         self.db.refresh_graph_views()
         now = self.now()
         E = self.cfg.expansion

@@ -39,3 +39,12 @@ def test_extract_entities_counts_across_sentences():
 def test_extract_entities_real_underthesea():
     c = extract_entities("Ông Nguyễn Văn An đã đến Thành phố Hồ Chí Minh hôm qua.")
     assert ("Nguyễn Văn An", "PERSON") in c
+
+
+def test_clean_entity_name_for_ai_output():
+    from trinhsat.entities.ner import clean_entity_name
+
+    assert clean_entity_name("Công ty Cổ phần") is None
+    assert clean_entity_name("Chính phủ") is None
+    assert clean_entity_name("  Bộ Tài chính. ") == "Bộ Tài chính"
+    assert clean_entity_name("Công ty Cổ phần Vàng bạc Đá quý Phú Nhuận") == "Công ty Cổ phần Vàng bạc Đá quý Phú Nhuận"

@@ -92,3 +92,9 @@ def test_anthropic_real():
                     topics_prompt("Giá vàng SJC tăng mạnh", "Giá vàng miếng SJC sáng nay tăng 500.000 đồng mỗi lượng tại TPHCM."),
                     TopicsOut)
     assert out is not None and out.topics
+
+
+def test_prompts_state_type_rules():
+    for p in (TOPICS_SYSTEM, CANON_SYSTEM):
+        assert "quốc gia" in p and "LOC" in p
+        assert "liên đoàn" in p and "ORG" in p

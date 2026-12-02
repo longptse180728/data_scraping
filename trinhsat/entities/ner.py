@@ -8,7 +8,7 @@ TYPE_MAP = {"PER": "PERSON", "ORG": "ORG", "LOC": "LOC"}
 # Danh từ chung underthesea hay gắn nhãn khi đứng một mình (không phải tên riêng).
 _GENERIC = {
     "bộ", "sở", "phòng", "ban", "cục", "vụ", "viện", "ủy ban", "uỷ ban", "hội", "đảng", "nhà nước", "chính phủ",
-    "công ty", "tập đoàn", "ngân hàng", "trường", "bệnh viện", "tòa án", "toà án", "quân đội", "cảnh sát", "công an",
+    "công ty", "công ty cổ phần", "công ty tnhh", "công ty trách nhiệm hữu hạn", "tập đoàn", "ngân hàng", "trường", "bệnh viện", "tòa án", "toà án", "quân đội", "cảnh sát", "công an",
     "tỉnh", "thành phố", "huyện", "quận", "xã", "phường", "thị xã", "thị trấn", "khu", "miền", "vùng",
     "ông", "bà", "anh", "chị", "em", "cô", "chú", "bác",
 }
@@ -25,6 +25,11 @@ def _clean_name(words: list[str]) -> str | None:
     if name.lower() in _GENERIC or _TIMEISH.match(name):
         return None
     return name
+
+
+def clean_entity_name(name: str) -> str | None:
+    """Cùng bộ lọc với NER, dùng cho tên thực thể do AI trả về."""
+    return _clean_name([name])
 
 
 def spans_from_tags(tokens: list[tuple]) -> list[tuple[str, str]]:

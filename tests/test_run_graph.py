@@ -51,6 +51,7 @@ class GraphFakeDb:
     def entity_weights(self, ids): return {"a": {1: 1.0, 2: 1.0}, "g": {1: 1.0}, "e": {}}
     def replace_article_links(self, aid, links): self.links[aid] = links
     def refresh_graph_views(self): self.calls.append(("refresh",))
+    def merge_duplicate_names(self): self.calls.append(("merge",)); return 0
     def auto_created_on(self, day): return 0
     def expansion_candidates(self, limit=200): return [{"name": "SJC", "keyword_id": 9, "keyword_depth": 0}]
     def keyword_terms(self): return {"vàng"}
@@ -73,7 +74,8 @@ class FakeLlm:
         self.n += 1
         if '"items"' in user:
             return '{"canonical": [{"id": 1, "name": "Thành phố Hồ Chí Minh", "type": "LOC"}]}'
-        return '{"topics": ["Giá vàng"], "events": [], "entities": [{"name": "SJC", "type": "ORG"}]}'
+        return ('{"topics": ["Giá vàng"], "events": [], "entities": [{"name": "SJC", "type": "ORG"},'
+                ' {"name": "Công ty Cổ phần", "type": "ORG"}]}')
 
 
 def make(db, budget=300):
@@ -151,5 +153,6 @@ def test_step_graph():
     p.stats = {k: 0 for k in __import__("trinhsat.run", fromlist=["STAT_KEYS"]).STAT_KEYS}
     p.step_graph()
     assert ("refresh",) in db.calls and ("life", 7) in db.calls
+    assert db.calls.index(("merge",)) < db.calls.index(("refresh",))
     assert db.added == [("sjc", 9, 1)]
     assert p.stats["keywords_added"] == 1

@@ -123,3 +123,36 @@ def test_ai_bookkeeping_and_keywords(pg):
     db.deactivate_keywords([k])
     db.apply_auto_lifecycle(NOW, 7)
     assert pg.execute("SELECT active FROM keywords WHERE term='sjc'").fetchone()["active"] is False
+
+
+def test_canonical_merges_by_alias_across_types(pg):
+    # Lỗi gặp khi chạy thật: "Phía Nga" được AI chuẩn hóa thành "Nga"/PERSON trong khi đã có "Nga"/LOC
+    # → hai thực thể "Nga". Phải gộp vào thực thể đang giữ bí danh "nga".
+    db = Db(pg)
+    _, (a, b) = make_articles(db, 2)
+    db.replace_ner_mentions(a, Counter({("Nga", "LOC"): 2}))
+    db.replace_ner_mentions(b, Counter({("Phía Nga", "LOC"): 1}))
+    ids = {p["name"]: p["id"] for p in db.pending_entities(10)}
+    final = db.apply_canonical(ids["Phía Nga"], "Nga", "PERSON")
+    assert final == ids["Nga"]
+    rows = pg.execute("SELECT name, type FROM entities WHERE name = 'Nga'").fetchall()
+    assert rows == [{"name": "Nga", "type": "LOC"}]
+    assert db.resolve_entity("Phía Nga", "LOC") == final
+    assert pg.execute("SELECT count(*) AS n FROM mentions WHERE entity_id = %s", (final,)).fetchone()["n"] == 2
+
+
+def test_merge_duplicate_names(pg):
+    db = Db(pg)
+    _, (a, b) = make_articles(db, 2)
+    pg.execute("INSERT INTO entities(name, type, canonical_status) VALUES ('Nga', 'PERSON', 'done'), ('Nga', 'LOC', 'done')")
+    e = {r["type"]: r["id"] for r in pg.execute("SELECT id, type FROM entities WHERE name = 'Nga'").fetchall()}
+    for aid in (a, b):
+        pg.execute("INSERT INTO mentions(article_id, entity_id, count, source, confidence) VALUES (%s, %s, 1, 'ner', 0.6)",
+                   (aid, e["LOC"]))
+    pg.execute("INSERT INTO mentions(article_id, entity_id, count, source, confidence) VALUES (%s, %s, 1, 'llm', 0.9)",
+               (a, e["PERSON"]))
+    assert db.merge_duplicate_names() == 1
+    rows = pg.execute("SELECT id, type FROM entities WHERE name = 'Nga'").fetchall()
+    assert rows == [{"id": e["LOC"], "type": "LOC"}]  # giữ thực thể có nhiều bài nhắc hơn
+    m = pg.execute("SELECT article_id, count FROM mentions WHERE entity_id = %s ORDER BY count", (e["LOC"],)).fetchall()
+    assert [r["count"] for r in m] == [1, 2]

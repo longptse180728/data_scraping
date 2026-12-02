@@ -298,22 +298,42 @@ class Db:
             (limit,),
         )
 
+    def _merge_entity(self, src_id: int, dst_id: int) -> None:
+        """Chuyển mọi mention và bí danh của src sang dst rồi xóa src (gọi trong một transaction)."""
+        self.conn.execute(
+            "INSERT INTO mentions(article_id, entity_id, count, source, confidence)"
+            " SELECT article_id, %s, count, source, confidence FROM mentions WHERE entity_id = %s"
+            " ON CONFLICT (article_id, entity_id) DO UPDATE SET count = mentions.count + EXCLUDED.count,"
+            " confidence = greatest(mentions.confidence, EXCLUDED.confidence)",
+            (dst_id, src_id),
+        )
+        self.conn.execute("DELETE FROM mentions WHERE entity_id = %s", (src_id,))
+        self.conn.execute("UPDATE entity_aliases SET entity_id = %s WHERE entity_id = %s", (dst_id, src_id))
+        self.conn.execute("DELETE FROM entities WHERE id = %s", (src_id,))
+        self.conn.execute("UPDATE entities SET canonical_status = 'done' WHERE id = %s", (dst_id,))
+
+    def merge_duplicate_names(self) -> int:
+        """Gộp các thực thể trùng tên khác loại (vd. "Nga"/PERSON và "Nga"/LOC) vào bản được nhiều bài nhắc nhất."""
+        groups = self._all(
+            "SELECT e.name, array_agg(e.id ORDER BY (SELECT count(*) FROM mentions m WHERE m.entity_id = e.id) DESC, e.id)"
+            " AS ids FROM entities e GROUP BY e.name HAVING count(*) > 1"
+        )
+        with self.conn.transaction():
+            for g in groups:
+                keep, *rest = g["ids"]
+                for src in rest:
+                    self._merge_entity(src, keep)
+        return len(groups)
+
     def apply_canonical(self, entity_id: int, name: str, type_: str) -> int:
         with self.conn.transaction():
-            target = self._one("SELECT id FROM entities WHERE name = %s AND type = %s", (name, type_))
+            # Tìm theo bí danh trước (bất kể loại), rồi mới theo cặp tên + loại: tránh tạo "Nga"/PERSON
+            # bên cạnh "Nga"/LOC đã có.
+            target = self._one("SELECT entity_id AS id FROM entity_aliases WHERE alias_norm = %s", (alias_norm(name),)) \
+                or self._one("SELECT id FROM entities WHERE name = %s AND type = %s", (name, type_))
             if target and target["id"] != entity_id:
                 final = target["id"]
-                self.conn.execute(
-                    "INSERT INTO mentions(article_id, entity_id, count, source, confidence)"
-                    " SELECT article_id, %s, count, source, confidence FROM mentions WHERE entity_id = %s"
-                    " ON CONFLICT (article_id, entity_id) DO UPDATE SET count = mentions.count + EXCLUDED.count,"
-                    " confidence = greatest(mentions.confidence, EXCLUDED.confidence)",
-                    (final, entity_id),
-                )
-                self.conn.execute("DELETE FROM mentions WHERE entity_id = %s", (entity_id,))
-                self.conn.execute("UPDATE entity_aliases SET entity_id = %s WHERE entity_id = %s", (final, entity_id))
-                self.conn.execute("DELETE FROM entities WHERE id = %s", (entity_id,))
-                self.conn.execute("UPDATE entities SET canonical_status = 'done' WHERE id = %s", (final,))
+                self._merge_entity(entity_id, final)
             else:
                 final = entity_id
                 self.conn.execute("UPDATE entities SET name = %s, type = %s, canonical_status = 'done' WHERE id = %s",

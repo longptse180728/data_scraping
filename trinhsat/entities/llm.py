@@ -33,13 +33,22 @@ Schema: {"topics": [string], "events": [string], "entities": [{"name": string, "
 - topics: 1–3 chủ đề ngắn (tối đa 4 từ), ví dụ "Giá vàng", "Bóng đá", "Y tế".
 - events: 0–2 sự kiện cụ thể, mỗi sự kiện tối đa 12 từ, nêu ai/cái gì làm gì.
 - entities: người, tổ chức, địa danh quan trọng; dùng tên đầy đủ chính thức (ví dụ "Thành phố Hồ Chí Minh", không phải "TPHCM").
+""" + "{type_rules}" + """
 - Chỉ dùng thông tin có trong bài. Viết tiếng Việt có dấu."""
 
 CANON_SYSTEM = """Bạn chuẩn hóa tên thực thể trong tin tức tiếng Việt. Chỉ trả về JSON hợp lệ, không giải thích.
 Schema: {"canonical": [{"id": integer, "name": string, "type": "PERSON" | "ORG" | "LOC" | "EVENT" | "TOPIC"}]}
 Với mỗi mục đầu vào, trả về đúng id đó kèm tên đầy đủ chuẩn và loại đúng. Ví dụ:
 "TPHCM" → "Thành phố Hồ Chí Minh" (LOC); "Giám đốc Công ty VinFast" → "VinFast" (ORG); "Ronaldo" → "Cristiano Ronaldo" (PERSON).
+""" + "{type_rules}" + """
 Không thêm mục không có trong đầu vào. Viết tiếng Việt có dấu."""
+
+# Lỗi gặp khi chạy thật: "Nga", "Triều Tiên" bị gán PERSON; "Liên đoàn Bóng đá Châu Âu" bị gán LOC.
+_TYPE_RULES = """- Quy tắc loại: quốc gia, vùng lãnh thổ, thành phố, tỉnh, địa điểm → LOC (ví dụ "Nga", "Triều Tiên", "Hà Nội").
+  Cơ quan, bộ, công ty, câu lạc bộ, liên đoàn, đội tuyển, tổ chức quốc tế → ORG (ví dụ "UEFA", "Bộ Tài chính").
+  PERSON chỉ dành cho một con người cụ thể có tên. Dùng cách viết phổ biến trên báo Việt (ví dụ "Ukraine")."""
+TOPICS_SYSTEM = TOPICS_SYSTEM.replace("{type_rules}", _TYPE_RULES)
+CANON_SYSTEM = CANON_SYSTEM.replace("{type_rules}", _TYPE_RULES)
 
 _FENCE = re.compile(r"```(?:json)?")
 
