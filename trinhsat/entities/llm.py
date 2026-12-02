@@ -1,5 +1,7 @@
 import json
+import os
 import re
+import time
 from typing import Literal
 
 from pydantic import BaseModel, Field, ValidationError
@@ -117,3 +119,46 @@ class AnthropicLlm:
                                           output_config={"effort": self.effort},
                                           messages=[{"role": "user", "content": user}])
         return "".join(b.text for b in msg.content if getattr(b, "type", "") == "text")
+
+
+class GeminiLlm:
+    """Google Gemini qua thư viện google-genai; ép trả về JSON và giãn cách các lần gọi
+    (gói miễn phí giới hạn số lần gọi mỗi phút)."""
+
+    def __init__(self, model: str, api_key: str | None = None, max_tokens: int = 4000, min_interval: float = 0.0,
+                 sleep=time.sleep, clock=time.monotonic):
+        from google import genai
+
+        self.client = genai.Client(api_key=api_key)
+        self.model = model
+        self.max_tokens = max_tokens
+        self.min_interval = min_interval
+        self.sleep = sleep
+        self.clock = clock
+        self._last: float | None = None
+
+    def complete(self, system: str, user: str) -> str:
+        from google.genai import types
+
+        if self._last is not None and self.min_interval > 0:
+            gap = self.clock() - self._last
+            if gap < self.min_interval:
+                self.sleep(self.min_interval - gap)
+        self._last = self.clock()
+        resp = self.client.models.generate_content(
+            model=self.model,
+            contents=user,
+            config=types.GenerateContentConfig(system_instruction=system, response_mime_type="application/json",
+                                               max_output_tokens=self.max_tokens),
+        )
+        return resp.text or ""
+
+
+def make_llm(ai, env=None):
+    """Tạo client AI theo ai.provider; trả None khi thiếu khóa tương ứng (pipeline bỏ qua bước AI)."""
+    env = os.environ if env is None else env
+    if ai.provider == "gemini":
+        key = env.get("GEMINI_API_KEY")
+        return GeminiLlm(ai.model, api_key=key, min_interval=ai.min_interval_seconds) if key else None
+    key = env.get("ANTHROPIC_API_KEY")
+    return AnthropicLlm(ai.model, api_key=key) if key else None

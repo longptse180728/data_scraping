@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Literal
 
 import yaml
 from pydantic import BaseModel, Field, field_validator
@@ -42,7 +43,9 @@ class ExpansionCfg(BaseModel):
 
 
 class AiCfg(BaseModel):
+    provider: Literal["anthropic", "gemini"] = "anthropic"
     model: str = "claude-haiku-5-5"
+    min_interval_seconds: float = 0.0  # khoảng nghỉ tối thiểu giữa hai lần gọi (gói miễn phí giới hạn số lần/phút)
     daily_budget: int = 300
     canonical_batch_size: int = 50
     relevance_threshold: float = 0.45

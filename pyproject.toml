@@ -18,6 +18,7 @@ dependencies = [
   "sentence-transformers>=3.0",
   "underthesea>=6.8",
   "anthropic>=0.40",
+  "google-genai>=1.0",
 ]
 
 [project.optional-dependencies]

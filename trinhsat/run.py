@@ -391,11 +391,10 @@ def main(argv=None) -> int:
                     db = Db.connect(os.environ["SUPABASE_DB_URL"])
                     embedder = BgeM3Embedder(cfg.embeddings.model)
                     ner = extract_entities
-                    if os.environ.get("ANTHROPIC_API_KEY"):
-                        from trinhsat.entities.llm import AnthropicLlm
-                        llm = AnthropicLlm(cfg.ai.model)
-                    else:
-                        log.warning("Chưa có ANTHROPIC_API_KEY: bỏ qua bước AI")
+                    from trinhsat.entities.llm import make_llm
+                    llm = make_llm(cfg.ai)
+                    if llm is None:
+                        log.warning("Chưa có khóa cho AI (%s): bỏ qua bước AI", cfg.ai.provider)
                 p = build_pipeline(cfg, client, db, embedder=embedder, llm=llm, ner=ner)
                 status = p.run(max_keywords=args.max_keywords, limit=args.limit)
                 log.info("Kết thúc lượt chạy: %s %s", status, json.dumps(p.stats, ensure_ascii=False))
