@@ -125,6 +125,8 @@ class GeminiLlm:
     """Google Gemini qua thư viện google-genai; ép trả về JSON và giãn cách các lần gọi
     (gói miễn phí giới hạn số lần gọi mỗi phút)."""
 
+    RETRY_WAITS = (5, 20, 60)  # giây, cho lỗi tạm thời 429/5xx
+
     def __init__(self, model: str, api_key: str | None = None, max_tokens: int = 4000, min_interval: float = 0.0,
                  sleep=time.sleep, clock=time.monotonic):
         from google import genai
@@ -145,13 +147,18 @@ class GeminiLlm:
             if gap < self.min_interval:
                 self.sleep(self.min_interval - gap)
         self._last = self.clock()
-        resp = self.client.models.generate_content(
-            model=self.model,
-            contents=user,
-            config=types.GenerateContentConfig(system_instruction=system, response_mime_type="application/json",
-                                               max_output_tokens=self.max_tokens),
-        )
-        return resp.text or ""
+        config = types.GenerateContentConfig(system_instruction=system, response_mime_type="application/json",
+                                             max_output_tokens=self.max_tokens)
+        for attempt in range(len(self.RETRY_WAITS) + 1):
+            try:
+                resp = self.client.models.generate_content(model=self.model, contents=user, config=config)
+                return resp.text or ""
+            except Exception as e:
+                # 503 quá tải / 429 giới hạn gói miễn phí là tạm thời: chờ rồi thử lại; lỗi khác báo ngay.
+                if getattr(e, "code", None) not in (429, 500, 502, 503, 504) or attempt == len(self.RETRY_WAITS):
+                    raise
+                self.sleep(self.RETRY_WAITS[attempt])
+        raise RuntimeError("unreachable")
 
 
 def make_llm(ai, env=None):

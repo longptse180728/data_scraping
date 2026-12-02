@@ -18,6 +18,17 @@ def test_spans_skip_misc_and_short():
     assert spans_from_tags(toks) == [("Hà Nội", "LOC")]
 
 
+def test_junk_spans_are_dropped():
+    # Rác thật gặp ở lượt chạy đầu: danh từ chung đứng một mình, mốc thời gian, dấu câu thừa.
+    toks = [("Bộ", "N", "B-NP", "B-ORG"), (",", "CH", "O", "O"),
+            ("năm", "N", "B-NP", "B-LOC"), ("2026", "M", "I-NP", "I-LOC"), (",", "CH", "O", "O"),
+            ("Tháng 11", "N", "B-NP", "B-LOC"), (",", "CH", "O", "O"),
+            ("TP.HCM.", "Np", "B-NP", "B-LOC"), (",", "CH", "O", "O"),
+            ("Bộ Y tế", "Np", "B-NP", "B-ORG"), (",", "CH", "O", "O"),
+            ("2026", "M", "B-NP", "B-ORG")]
+    assert spans_from_tags(toks) == [("TP.HCM", "LOC"), ("Bộ Y tế", "ORG")]
+
+
 def test_extract_entities_counts_across_sentences():
     c = extract_entities("câu 1. câu 2.", ner_fn=lambda s: SENT, sent_fn=lambda t: ["câu 1.", "câu 2."])
     assert c[("Nguyễn Văn An", "PERSON")] == 2

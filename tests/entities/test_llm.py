@@ -80,6 +80,12 @@ def test_anthropic_llm_sends_low_effort_and_reads_text(monkeypatch):
 def test_anthropic_real():
     if not os.environ.get("ANTHROPIC_API_KEY"):
         pytest.skip("ANTHROPIC_API_KEY chưa đặt")
+    from pathlib import Path
+
+    from trinhsat.config import load_config
+
+    if load_config(Path(__file__).resolve().parents[2] / "config.yaml").ai.provider != "anthropic":
+        pytest.skip("config.yaml đang dùng nhà cung cấp AI khác")
     from trinhsat.entities.llm import AnthropicLlm
 
     out = call_json(AnthropicLlm("claude-haiku-5-5"), TOPICS_SYSTEM,

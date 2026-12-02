@@ -34,6 +34,51 @@ def test_gemini_complete_sends_system_and_json_and_spaces_calls(monkeypatch):
     assert slept == [3.0]  # lần 2 gọi sau 1 giây → chờ thêm 3 giây cho đủ 4 giây
 
 
+def test_gemini_retries_transient_errors(monkeypatch):
+    from google.genai import errors
+
+    slept = []
+    g = GeminiLlm("gemini-x", api_key="k", sleep=slept.append)
+    calls = iter([errors.ServerError(503, {"error": {"message": "high demand"}}),
+                  errors.ClientError(429, {"error": {"message": "rate"}}),
+                  SimpleNamespace(text='{"ok": 1}')])
+
+    def fake_generate(**kw):
+        r = next(calls)
+        if isinstance(r, Exception):
+            raise r
+        return r
+
+    monkeypatch.setattr(g.client.models, "generate_content", fake_generate)
+    assert g.complete("s", "u") == '{"ok": 1}'
+    assert slept == [5, 20]
+
+
+def test_gemini_gives_up_after_retries_and_not_on_bad_request(monkeypatch):
+    import pytest
+    from google.genai import errors
+
+    g = GeminiLlm("gemini-x", api_key="k", sleep=lambda s: None)
+
+    def always_503(**kw):
+        raise errors.ServerError(503, {"error": {"message": "high demand"}})
+
+    monkeypatch.setattr(g.client.models, "generate_content", always_503)
+    with pytest.raises(errors.ServerError):
+        g.complete("s", "u")
+
+    n = {"calls": 0}
+
+    def bad_request(**kw):
+        n["calls"] += 1
+        raise errors.ClientError(400, {"error": {"message": "bad"}})
+
+    monkeypatch.setattr(g.client.models, "generate_content", bad_request)
+    with pytest.raises(errors.ClientError):
+        g.complete("s", "u")
+    assert n["calls"] == 1
+
+
 def test_gemini_empty_text_returns_empty_string(monkeypatch):
     g = GeminiLlm("gemini-x", api_key="k")
     monkeypatch.setattr(g.client.models, "generate_content", lambda **kw: SimpleNamespace(text=None))
