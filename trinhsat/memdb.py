@@ -14,6 +14,10 @@ class MemoryDb:
         self._rid = itertools.count(1)
         self._runid = itertools.count(1)
         self._clock = itertools.count(1)  # "thời điểm" tăng dần cho fetched_at / cleaned_at
+        self.articles: dict[int, dict] = {}
+        self.quarantined: list[dict] = []
+        self.quantities: dict[int, list] = {}
+        self._aid = itertools.count(1)
 
     # --- runs ---
     def start_run(self, now: datetime) -> int:
@@ -141,3 +145,43 @@ class MemoryDb:
         r["raw_meta"] = {**r["raw_meta"], **(meta or {})}
         r["attempts"] += 1
         r["fetched_at"] = next(self._clock)
+
+    # --- articles (Kế hoạch 2) ---
+    def raws_to_clean(self, limit: int) -> list[dict]:
+        rows = [r for r in self.raw.values()
+                if r["fetch_status"] != "pending"
+                and (r.get("cleaned_at") is None or (r["fetched_at"] or 0) > r["cleaned_at"])]
+        rows.sort(key=lambda r: r["id"])
+        return [dict(r) for r in rows[:limit]]
+
+    def mark_cleaned(self, raw_id) -> None:
+        self.raw[raw_id]["cleaned_at"] = next(self._clock)
+
+    def quarantine(self, raw_id, stage, reason, detail) -> None:
+        self.quarantined.append({"raw_id": raw_id, "stage": stage, "reason": reason, "detail": detail})
+
+    def save_article(self, raw_id, art) -> str:
+        other = next((a for a in self.articles.values() if a["url"] == art.url), None)
+        if other is not None and other["raw_id"] != raw_id:
+            return "dup_url"
+        mine = next((a for a in self.articles.values() if a["raw_id"] == raw_id), None)
+        fields = {k: v for k, v in vars(art).items() if k != "quantities"}
+        if mine is None:
+            aid = next(self._aid)
+            mine = {"id": aid, "raw_id": raw_id, "duplicate_of": None, "near_dup_score": None,
+                    "ai_status": "none", "created_order": aid}
+            self.articles[aid] = mine
+            outcome = "new"
+        else:
+            outcome = "updated"
+        mine.update(fields, status="cleaned")
+        dup = None
+        if art.has_fulltext:
+            cands = [a for a in self.articles.values()
+                     if a["id"] != mine["id"] and a["content_hash"] == art.content_hash
+                     and a["has_fulltext"] and a["duplicate_of"] is None]
+            if cands:
+                dup = min(cands, key=lambda a: (a["published_at"], a["created_order"]))["id"]
+        mine["duplicate_of"] = dup
+        self.quantities[mine["id"]] = list(art.quantities)
+        return "dup_hash" if dup else outcome

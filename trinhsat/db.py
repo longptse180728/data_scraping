@@ -155,3 +155,59 @@ class Db:
             " attempts = attempts + 1, fetched_at = now() WHERE id = %s",
             (status, resolved_url, raw_text, Jsonb(meta or {}), raw_id),
         )
+
+    # --- articles (Kế hoạch 2) ---
+    def raws_to_clean(self, limit: int) -> list[dict]:
+        return self._all(
+            "SELECT * FROM raw_articles WHERE fetch_status <> 'pending'"
+            " AND (cleaned_at IS NULL OR fetched_at > cleaned_at)"
+            " ORDER BY created_at, id LIMIT %s",
+            (limit,),
+        )
+
+    def mark_cleaned(self, raw_id) -> None:
+        self.conn.execute("UPDATE raw_articles SET cleaned_at = clock_timestamp() WHERE id = %s", (raw_id,))
+
+    def quarantine(self, raw_id, stage, reason, detail) -> None:
+        self.conn.execute(
+            "INSERT INTO quarantine(raw_id, stage, reason, detail) VALUES (%s, %s, %s, %s)",
+            (raw_id, stage, reason, detail),
+        )
+
+    def save_article(self, raw_id, art) -> str:
+        with self.conn.transaction():
+            other = self._one("SELECT raw_id FROM articles WHERE url = %s", (art.url,))
+            if other is not None and other["raw_id"] != raw_id:
+                return "dup_url"
+            existed = self._one("SELECT id FROM articles WHERE raw_id = %s", (raw_id,)) is not None
+            aid = self._one(
+                "INSERT INTO articles(raw_id, url, url_is_google, title, body, description, source_domain,"
+                " source_name, author, image_url, published_at, content_hash, has_fulltext, status)"
+                " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'cleaned')"
+                " ON CONFLICT (raw_id) DO UPDATE SET url = EXCLUDED.url, url_is_google = EXCLUDED.url_is_google,"
+                " title = EXCLUDED.title, body = EXCLUDED.body, description = EXCLUDED.description,"
+                " source_domain = EXCLUDED.source_domain, source_name = EXCLUDED.source_name,"
+                " author = EXCLUDED.author, image_url = EXCLUDED.image_url, published_at = EXCLUDED.published_at,"
+                " content_hash = EXCLUDED.content_hash, has_fulltext = EXCLUDED.has_fulltext,"
+                " status = 'cleaned', updated_at = now()"
+                " RETURNING id",
+                (raw_id, art.url, art.url_is_google, art.title, art.body, art.description, art.source_domain,
+                 art.source_name, art.author, art.image_url, art.published_at, art.content_hash, art.has_fulltext),
+            )["id"]
+            dup = None
+            if art.has_fulltext:
+                row = self._one(
+                    "SELECT id FROM articles WHERE content_hash = %s AND has_fulltext AND id <> %s"
+                    " AND duplicate_of IS NULL ORDER BY published_at, created_at LIMIT 1",
+                    (art.content_hash, aid),
+                )
+                dup = row["id"] if row else None
+            self.conn.execute("UPDATE articles SET duplicate_of = %s WHERE id = %s", (dup, aid))
+            self.conn.execute("DELETE FROM quantities WHERE article_id = %s", (aid,))
+            for q in art.quantities:
+                self.conn.execute(
+                    "INSERT INTO quantities(article_id, raw_text, kind, value, unit, currency)"
+                    " VALUES (%s, %s, %s, %s, %s, %s)",
+                    (aid, q.raw_text, q.kind, q.value, q.unit, q.currency),
+                )
+        return "dup_hash" if dup else ("updated" if existed else "new")
