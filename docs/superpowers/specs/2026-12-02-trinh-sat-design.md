@@ -51,9 +51,9 @@ Thứ tự xây dựng: 1 → 2 → 3 → 4. Mỗi phân hệ chạy và kiểm 
 ## 4. Ràng buộc chung
 
 - Hệ điều hành: Windows 11; chạy bằng Task Scheduler, không có tiến trình nền thường trực.
-- Python **3.13** nếu `underthesea` hỗ trợ; nếu không, dùng môi trường ảo **Python 3.12** riêng cho dự án. Kiểm tra ngay ở task đầu tiên.
+- Python **3.13** (đã kiểm tra: `underthesea` 9.5.0 chạy được trên 3.13).
 - Supabase gói miễn phí: giới hạn **500 MB**; cảnh báo khi vượt **80%**. Hai dự án: `trinhsat` (thật) và `trinhsat-test` (kiểm thử).
-- Bí mật (`SUPABASE_SERVICE_KEY`, `ANTHROPIC_API_KEY`) chỉ nằm trong `.env`, không commit. Trang web chỉ dùng **anon key** và chỉ đọc.
+- Bí mật (`SUPABASE_DB_URL`, `TEST_DATABASE_URL` — chuỗi kết nối Postgres; `ANTHROPIC_API_KEY`) chỉ nằm trong `.env`, không commit. Trang web chỉ dùng **anon/publishable key** trong `web/config.js` (không commit) và chỉ gọi được các hàm RPC chỉ đọc.
 - Thời gian lưu dạng `timestamptz` **UTC**; hiển thị theo `Asia/Ho_Chi_Minh`.
 - Văn bản lưu ở dạng Unicode **NFC**.
 - Lịch sự với máy chủ: nghỉ **3–5 giây** giữa hai lần gọi RSS; **≥ 1 giây** giữa hai lần tải cùng một tên miền; tôn trọng `robots.txt`; User-Agent chung chung, không chứa thông tin cá nhân.
@@ -106,7 +106,8 @@ Máy Windows ── Task Scheduler (mỗi 2 giờ, không chạy chồng) ──
 | Giải mã link Google | `googlenewsdecoder` (bọc trong `resolver.py` để thay được) |
 | Tải trang | `httpx` |
 | Bóc nội dung | `trafilatura` |
-| Ngày giờ | `dateparser` (ngôn ngữ `vi`), `zoneinfo` |
+| Ngày giờ | Bộ phân tích tự viết (`cleaning/dates.py`: ISO, RFC822, `dd/mm/yyyy`, tương đối) với múi giờ cố định UTC+7 |
+| Đọc Trends RSS | `xml.etree` (giữ đủ các thẻ `ht:news_item` lồng nhau) |
 | NER | `underthesea` |
 | AI | Anthropic SDK, model mặc định `claude-haiku-5-5` (cấu hình được) |
 | Vector | `sentence-transformers` với **`BAAI/bge-m3`** (1024 chiều, chạy trên máy, miễn phí, hỗ trợ tiếng Việt) |
@@ -123,9 +124,11 @@ keywords(
   id bigserial PK, term text UNIQUE,                          -- term đã chuẩn hóa NFC + chữ thường
   depth smallint,                                             -- 0 = từ khóa hot / tự nhập, tối đa 2
   parent_id bigint NULL → keywords, origin text,              -- 'trend' | 'manual' | 'auto'
-  active boolean,
+  active boolean, pinned_manual boolean,                      -- pinned_manual: đang có trong manual_keywords
   trend_first_seen_at timestamptz NULL, trend_last_seen_at timestamptz NULL,   -- chỉ cho 'trend'
-  last_new_article_at timestamptz NULL, created_at timestamptz)
+  last_called_at timestamptz NULL, last_new_article_at timestamptz NULL,
+  embedding vector(1024) NULL,                                -- dùng cho điều kiện liên quan khi gọi AI
+  created_at timestamptz)
 
 -- Lịch sử lượng tìm kiếm (mỗi lần từ khóa xuất hiện trong feed Trends)
 trend_snapshots(
@@ -141,7 +144,8 @@ raw_articles(
   rss_title text, rss_description text, rss_published text, rss_source_name text, rss_source_url text,
   resolved_url text NULL, raw_text text NULL, raw_meta jsonb,   -- tác giả, ảnh, ngày trên trang, canonical
   fetch_status text,      -- 'pending' | 'ok' | 'unresolved' | 'no_fulltext' | 'failed'
-  attempts smallint, fetched_at timestamptz)
+  attempts smallint, fetched_at timestamptz,
+  cleaned_at timestamptz NULL)  -- fetched_at > cleaned_at → làm sạch lại (bài tải lại thành công sau đó)
 
 -- Bài đã làm sạch
 articles(
@@ -181,7 +185,8 @@ article_links(
   entity_score real, semantic_score real, strength real,
   PRIMARY KEY(a_id, b_id))
 
-entity_links(a_id bigint, b_id bigint, co_articles int, PRIMARY KEY(a_id, b_id))
+-- materialized view, tính lại từ mentions mỗi lượt (không bị đếm trùng khi bài được xử lý lại)
+entity_links(a_id bigint, b_id bigint, co_articles int)   -- chỉ cặp có co_articles ≥ 2
 
 -- Vận hành
 runs(id bigserial PK, started_at timestamptz, finished_at timestamptz NULL,
@@ -201,7 +206,7 @@ search_hotness(keyword_id, entity_id NULL,  -- entity_id khi term khớp một t
 
 Chỉ mục: HNSW trên `articles.embedding` (cosine); `articles(published_at)`, `articles(status)`, `articles(duplicate_of)`, `mentions(entity_id)`.
 
-**Quyền truy cập (RLS):** bật RLS trên mọi bảng. Vai trò `anon` chỉ được `SELECT` trên `entities`, `entity_links`, `article_links`, `hotness`, `search_hotness`, `keywords`, `runs`, và một view `articles_public` (id, url, title, source_name, published_at, duplicate_of). Không có quyền ghi nào cho `anon`. Crawler dùng service key.
+**Quyền truy cập:** bật RLS trên mọi bảng và **không tạo policy nào** cho `anon`/`authenticated`; thu hồi quyền của họ trên các materialized view. Trang web chỉ gọi **7 hàm RPC chỉ đọc** (`SECURITY DEFINER`, `SET search_path FROM CURRENT`, cấp `EXECUTE` cho `anon`): `graph_entities`, `graph_articles`, `entity_detail`, `article_detail`, `trend_list`, `keyword_highlight` (duyệt cây từ khóa bằng `WITH RECURSIVE`), `run_status`. Crawler kết nối thẳng Postgres bằng `SUPABASE_DB_URL`.
 
 ## 7. Luồng dữ liệu — một lượt `run.py`
 
@@ -235,7 +240,7 @@ Mỗi bước chỉ chọn những bài có `status` phù hợp, nên lượt b�
 Bài bản sao **vẫn được lưu** nhưng: không có liên kết riêng, không được tính vào độ nóng, dùng lại thực thể của bài gốc, không gửi AI.
 
 ### 8.3 Ngày giờ
-- Nguồn theo thứ tự ưu tiên: ngày trên trang (meta `article:published_time`, JSON-LD, chuỗi ngày hiển thị) → `pubDate` trong RSS.
+- Nguồn theo thứ tự ưu tiên: meta `article:published_time` / `itemprop=datePublished` trên trang → `pubDate` trong RSS (với bài từ Trends: thời điểm từ khóa lên hot) → ngày do trafilatura tìm được (thường chỉ có ngày, không có giờ).
 - Hỗ trợ: RFC822 (`Mon, 02 Dec 2026 01:30:00 GMT`), ISO 8601, `Thứ hai, 2/12/2026, 08:30 (GMT+7)`, `02/12/2026 08:30`, tương đối (`2 giờ trước`, `hôm qua`) tính từ thời điểm tải.
 - Chuỗi không có múi giờ → hiểu là `Asia/Ho_Chi_Minh`. Luôn hiểu `dd/mm/yyyy`.
 - Ngày ở tương lai quá 1 giờ hoặc trước năm 2000 → coi là không hợp lệ, chuyển sang nguồn kế tiếp.
@@ -281,7 +286,7 @@ Bài bản sao **vẫn được lưu** nhưng: không có liên kết riêng, kh
 ```
 
 ```json
-{"canonical": [{"input": "TPHCM", "name": "Thành phố Hồ Chí Minh", "type": "LOC"}]}
+{"canonical": [{"id": 12, "name": "Thành phố Hồ Chí Minh", "type": "LOC"}]}
 ```
 
 Sai schema → thử lại 1 lần; vẫn sai → bỏ qua, giữ nguyên trạng thái chờ.
@@ -439,7 +444,8 @@ Lệnh hằng ngày: `pytest -m "not slow and not db"`. Viết theo TDD: test tr
 | Google chặn IP nhà | Giãn cách, giới hạn 40 lần gọi / lượt, dừng sớm khi bị chặn, chạy mỗi 2 giờ |
 | Google đổi địa chỉ hoặc định dạng Trends RSS (đã từng đổi một lần) | Tách riêng `trends.py`, URL nằm trong cấu hình; lỗi Trends không làm dừng lượt chạy và được cảnh báo trên trang web |
 | Từ khóa hot quá rộng (ví dụ "bệnh viện") kéo về nhiều bài ít liên quan nhau | Chấp nhận ở giai đoạn này; liên kết chỉ được tạo khi đủ `min_strength`, nên bài lạc đề không bị nối vào sơ đồ |
-| `underthesea` chưa hỗ trợ Python 3.13 | Dùng môi trường Python 3.12 |
+| `underthesea` nhận sai loại thực thể (ví dụ "Giám đốc Công ty VinFast" thành LOC) | Bước chuẩn hóa bằng AI sửa tên và loại; nguồn và độ tin cậy được lưu theo từng mention |
+| Một số báo dùng trang kiểm tra bot (ví dụ laodong.vn) | Không vượt; bài lưu ở dạng `no_fulltext` với mô tả RSS |
 | `bge-m3` nặng (~2 GB, chạy CPU chậm) | Chấp nhận được với vài trăm bài mỗi lượt; có thể đổi model qua cấu hình (cần migration đổi số chiều) |
 | Ngưỡng cosine phụ thuộc model | Mọi ngưỡng nằm trong `config.yaml`, hiệu chỉnh sau tuần đầu |
 | Hết 500 MB gói miễn phí | Cảnh báo ở 80%; lên gói Pro hoặc lưu trữ bớt `raw_articles` cũ |
