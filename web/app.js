@@ -5,12 +5,18 @@ import { SUPABASE_ANON_KEY, SUPABASE_URL } from "./config.js";
 import { makeApi } from "./api.js";
 import { escapeHtml, formatTime, formatTraffic } from "./format.js";
 import { EDGE, buildGraph, normalizeArticles } from "./graph.js";
+import { to3dData } from "./graph3d.js";
 
 const api = makeApi(SUPABASE_URL, SUPABASE_ANON_KEY);
 const $ = (id) => document.getElementById(id);
-const state = { mode: "entities", window: "24h", layer: "press", search: "", highlight: null, keyword: null };
-let renderer = null;
+const state = { mode: "entities", view: "2d", spin: false, window: "24h", layer: "press", search: "", highlight: null, keyword: null };
+let renderer = null; // sigma (2D)
 let graph = null;
+let fg = null; // 3d-force-graph (3D)
+let fgResize = null;
+let lib3d = null;
+let autoFitPending = false; // căn khung một lần khi bố cục dừng, trừ khi người dùng đã tự điều khiển camera
+const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 // Màu canvas lấy từ token của trang (sigma vẽ trên canvas, không đọc được biến CSS).
 const css = getComputedStyle(document.documentElement);
@@ -58,10 +64,13 @@ function drawHover(ctx, data, settings) {
   ctx.fillText(label, x + 8, data.y);
 }
 
-function nodeReducer(node, data) {
+function isDim(id, label) {
   const q = state.search.trim().toLowerCase();
-  const dim = (state.highlight && !state.highlight.has(node)) || (q && !String(data.label).toLowerCase().includes(q));
-  return dim ? { ...data, color: C.dim, label: "", zIndex: 0 } : { ...data, zIndex: 1 };
+  return Boolean((state.highlight && !state.highlight.has(id)) || (q && !String(label).toLowerCase().includes(q)));
+}
+
+function nodeReducer(node, data) {
+  return isDim(node, data.label) ? { ...data, color: C.dim, label: "", zIndex: 0 } : { ...data, zIndex: 1 };
 }
 
 function edgeReducer(edge, data) {
@@ -70,18 +79,23 @@ function edgeReducer(edge, data) {
   return state.highlight.has(s) && state.highlight.has(t) ? data : { ...data, hidden: true };
 }
 
-async function render() {
-  $("types-box").hidden = state.mode !== "entities";
-  let data;
-  try {
-    const types = selectedTypes();
-    data = state.mode === "entities"
-      ? await api.entities(state.window, types.length === 5 ? [] : types)
-      : normalizeArticles(await api.articles(state.window));
-  } catch (e) {
-    $("detail").innerHTML = `<p class="muted">Không tải được dữ liệu: ${escapeHtml(e.message)}</p>`;
-    return;
-  }
+function kill2d() {
+  if (renderer) renderer.kill();
+  renderer = null;
+  graph = null;
+}
+
+function kill3d() {
+  if (!fg) return;
+  fgResize?.disconnect();
+  fg.pauseAnimation();
+  fg._destructor();
+  $("graph").innerHTML = "";
+  fg = null;
+}
+
+function render2d(data) {
+  kill3d();
   graph = buildGraph(Graph, data, { layer: state.layer });
   $("empty").hidden = graph.order > 0;
   if (graph.order > 1) {
@@ -94,22 +108,158 @@ async function render() {
     labelSize: 13,
     labelColor: { color: C.ink },
     labelRenderedSizeThreshold: 7,
+    // ô lưới nhãn lớn hơn, mật độ thấp hơn: tránh nhãn hai nút nóng sát nhau chồng lên nhau
+    labelGridCellSize: 160,
+    labelDensity: 0.6,
     defaultEdgeColor: EDGE,
     defaultDrawNodeHover: drawHover,
     nodeReducer,
     edgeReducer,
   });
-  renderer.on("clickNode", ({ node }) => showDetail(node));
+  renderer.on("clickNode", ({ node }) => showDetail(node, graph.getNodeAttributes(node)));
   renderer.on("enterNode", () => { $("graph").style.cursor = "pointer"; });
   renderer.on("leaveNode", () => { $("graph").style.cursor = ""; });
+}
+
+// ---------- 3D (3d-force-graph trên three.js; chỉ tải khi chọn 3D)
+async function load3d() {
+  if (!lib3d) {
+    const [mod, THREE] = await Promise.all([
+      import("https://cdn.jsdelivr.net/npm/3d-force-graph@1.80.2/+esm"),
+      // cùng URL three mà 3d-force-graph@1.80.2 dùng: một bản three duy nhất trên trang
+      import("https://cdn.jsdelivr.net/npm/three@0.187.0/+esm"),
+    ]);
+    lib3d = { ForceGraph3D: mod.default, THREE };
+  }
+  return lib3d;
+}
+
+// Nhãn chữ nổi cho các nút nóng nhất: canvas → sprite, luôn quay về phía camera.
+function textSprite(THREE, text) {
+  const fontPx = 44;
+  const font = `500 ${fontPx}px ${FONT}`;
+  const c = document.createElement("canvas");
+  const ctx = c.getContext("2d");
+  ctx.font = font;
+  c.width = Math.ceil(ctx.measureText(text).width) + 28;
+  c.height = fontPx + 22;
+  ctx.font = font;
+  ctx.fillStyle = "rgba(10, 13, 20, 0.78)";
+  ctx.fillRect(0, 0, c.width, c.height);
+  ctx.fillStyle = C.ink;
+  ctx.textBaseline = "middle";
+  ctx.fillText(text, 14, c.height / 2 + 2);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false }));
+  const h = 26; // chiều cao nhãn theo đơn vị của khối 3D (khối rộng khoảng 400 đơn vị)
+  sprite.scale.set((h * c.width) / c.height, h, 1);
+  sprite.center.set(-0.12, 0.5); // đặt nhãn bên phải nút
+  return sprite;
+}
+
+const linkEnd = (x) => (typeof x === "object" ? x.id : x);
+
+function focusNode(n) {
+  autoFitPending = false;
+  showDetail(n.id, { kind: n.kind, raw: n.raw });
+  const len = Math.hypot(n.x, n.y, n.z) || 1;
+  const k = 1 + 160 / len;
+  fg.cameraPosition({ x: n.x * k, y: n.y * k, z: n.z * k }, n, reducedMotion ? 0 : 900);
+}
+
+async function render3d(data) {
+  kill2d();
+  const el = $("graph");
+  let lib;
+  try {
+    lib = await load3d();
+  } catch (e) {
+    $("detail").innerHTML = `<p class="muted">Không tải được thư viện 3D: ${escapeHtml(e.message)}</p>`;
+    return;
+  }
+  const { ForceGraph3D, THREE } = lib;
+  const d = to3dData(data, { layer: state.layer });
+  $("empty").hidden = d.nodes.length > 0;
+  if (!fg) {
+    fg = new ForceGraph3D(el, { controlType: "orbit" })
+      .backgroundColor(tok("--p-bg", "#0a0d14"))
+      .showNavInfo(false)
+      .nodeRelSize(5)
+      // Tính trước bố cục (chưa vẽ) rồi dừng theo số bước, không theo thời gian: máy chậm hay tab chạy nền
+      // vẫn ra cùng một bố cục đã giãn đều, không bị dồn cục.
+      .warmupTicks(150)
+      .cooldownTicks(80)
+      .nodeOpacity(0.95)
+      .nodeResolution(12)
+      .linkOpacity(0.45)
+      .linkWidth(0)
+      .nodeThreeObjectExtend(true)
+      .onNodeClick(focusNode)
+      .onNodeHover((n) => { el.style.cursor = n ? "pointer" : ""; });
+    fg.controls().autoRotateSpeed = 0.8;
+    if (new URLSearchParams(location.search).has("debug")) window.__trinhsat3d = fg; // chỉ để kiểm tra (?debug=1)
+    fg.controls().addEventListener("start", () => { autoFitPending = false; }); // người dùng kéo/cuộn
+    fgResize = new ResizeObserver(() => fg?.width(el.clientWidth).height(el.clientHeight));
+    fgResize.observe(el);
+  }
+  autoFitPending = true;
+  fg.width(el.clientWidth).height(el.clientHeight)
+    .nodeLabel((n) => `<span class="tip3d">${escapeHtml(n.label)}</span>`)
+    .nodeVal("val")
+    .nodeColor((n) => (isDim(n.id, n.label) ? C.dim : n.color))
+    .linkColor(() => "#3a4356")
+    .linkVisibility((l) => !state.highlight
+      || (state.highlight.has(linkEnd(l.source)) && state.highlight.has(linkEnd(l.target))))
+    .nodeThreeObject((n) => (n.showLabel ? textSprite(THREE, n.label) : null))
+    .onEngineStop(() => { if (autoFitPending) { autoFitPending = false; fit3d(); } })
+    .graphData({ nodes: d.nodes, links: d.links });
+  setSpin(state.spin && !reducedMotion);
+}
+
+// Căn khung theo các nút có liên kết: vài nút đứng riêng bị đẩy rất xa sẽ làm khối chính nhỏ lại.
+function fit3d() {
+  fg?.zoomToFit(reducedMotion ? 0 : 600, 30, (n) => n.linked);
+}
+
+function setSpin(on) {
+  state.spin = on;
+  $("spin").setAttribute("aria-pressed", String(on));
+  if (fg) fg.controls().autoRotate = on;
+}
+
+// Vẽ lại phần mờ/sáng (làm nổi bật theo từ khóa, ô tìm) cho chế độ đang hiện.
+function refreshView() {
+  if (fg) {
+    fg.nodeColor(fg.nodeColor());
+    fg.linkVisibility(fg.linkVisibility());
+  } else {
+    renderer?.refresh();
+  }
+}
+
+async function render() {
+  $("types-box").hidden = state.mode !== "entities";
+  $("tools3d").hidden = state.view !== "3d";
+  let data;
+  try {
+    const types = selectedTypes();
+    data = state.mode === "entities"
+      ? await api.entities(state.window, types.length === 5 ? [] : types)
+      : normalizeArticles(await api.articles(state.window));
+  } catch (e) {
+    $("detail").innerHTML = `<p class="muted">Không tải được dữ liệu: ${escapeHtml(e.message)}</p>`;
+    return;
+  }
+  if (state.view === "3d") await render3d(data);
+  else render2d(data);
   if (state.keyword) await applyHighlight(state.keyword);
 }
 
 const articleItem = (a, extra = "") => `<li><a class="link" href="${escapeHtml(a.url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(a.title)}</a>
   <span class="meta">${escapeHtml(a.source_name)}${extra}</span></li>`;
 
-async function showDetail(node) {
-  const attrs = graph.getNodeAttributes(node);
+async function showDetail(node, attrs) {
   const box = $("detail");
   box.innerHTML = `<p class="muted">Đang tải…</p>`;
   try {
@@ -154,7 +304,7 @@ async function applyHighlight(keywordId) {
     const ids = state.mode === "entities" ? h.entities : h.articles;
     state.highlight = new Set(ids.map(String));
   }
-  renderer?.refresh();
+  refreshView();
 }
 
 async function loadTrends() {
@@ -202,7 +352,20 @@ function bindSeg(id, key) {
 bindSeg("mode", "mode");
 bindSeg("window", "window");
 bindSeg("layer", "layer");
+bindSeg("view", "view");
+$("spin").addEventListener("click", () => setSpin(!state.spin));
+$("fit3d").addEventListener("click", fit3d);
+if (reducedMotion) {
+  $("spin").disabled = true;
+  $("spin").title = "Tắt vì máy đang bật chế độ giảm chuyển động";
+}
 $("types").addEventListener("change", render);
-$("search").addEventListener("input", (e) => { state.search = e.target.value; renderer?.refresh(); });
+$("search").addEventListener("input", (e) => { state.search = e.target.value; refreshView(); });
+
+// ?view=3d mở thẳng chế độ 3D (chia sẻ link, chụp kiểm tra)
+if (new URLSearchParams(location.search).get("view") === "3d") {
+  state.view = "3d";
+  $("view").querySelectorAll("button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.v === "3d")));
+}
 
 await Promise.all([loadStatus(), loadTrends(), render()]);

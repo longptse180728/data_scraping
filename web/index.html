@@ -59,6 +59,13 @@
         </div>
       </section>
       <section>
+        <h2 id="view-h">Hiển thị</h2>
+        <div class="seg" id="view" role="group" aria-labelledby="view-h">
+          <button type="button" data-v="2d" aria-pressed="true">2D</button>
+          <button type="button" data-v="3d" aria-pressed="false">3D xoay được</button>
+        </div>
+      </section>
+      <section>
         <h2 id="window-h">Khung thời gian</h2>
         <div class="seg" id="window" role="group" aria-labelledby="window-h">
           <button type="button" data-v="24h" aria-pressed="true">24 giờ</button>
@@ -97,6 +104,14 @@
     <main class="graph-wrap" id="main">
       <div id="graph" role="img" aria-label="Bản đồ mạng lưới thực thể và bài báo, màu theo độ nóng"></div>
       <p id="empty" class="empty" hidden>Chưa có dữ liệu trong khung thời gian này.</p>
+      <div id="tools3d" class="tools3d" hidden>
+        <p class="hint hint--mouse">Kéo để xoay · cuộn để phóng to · chuột phải để di chuyển</p>
+        <p class="hint hint--touch">Kéo để xoay · chụm hai ngón để phóng to</p>
+        <div class="tools3d__btns">
+          <button type="button" id="spin" class="btn btn--secondary" aria-pressed="false">Tự xoay</button>
+          <button type="button" id="fit3d" class="btn btn--secondary">Về giữa</button>
+        </div>
+      </div>
     </main>
 
     <aside class="panel right" id="detail" aria-live="polite" tabindex="-1">

@@ -29,7 +29,7 @@ export function normalizeArticles(data) {
 }
 
 // Nút không có liên kết bị bố cục đẩy ra thành một vòng lớn che các cụm: chỉ giữ maxIsolated nút nóng nhất.
-function keepNodes(data, maxIsolated) {
+export function keepNodes(data, maxIsolated) {
   const ids = new Set(data.nodes.map((n) => String(n.id)));
   const linked = new Set();
   for (const e of data.edges) {

@@ -79,6 +79,35 @@ input[type="search"]::placeholder { color: var(--muted); }
 #graph { position: absolute; inset: 0; }
 .empty { position: absolute; inset: 0; display: grid; place-items: center; padding: var(--s-5); color: var(--muted); text-align: center; }
 
+/* ---------- điều khiển 3D, nổi ở góc dưới bản đồ */
+.tools3d {
+  position: absolute; left: var(--s-4); right: var(--s-4); bottom: var(--s-4); z-index: 2;
+  display: flex; align-items: flex-end; justify-content: space-between; gap: var(--s-3); flex-wrap: wrap;
+  pointer-events: none;
+}
+.tools3d > * { pointer-events: auto; }
+.tools3d .hint { font-size: var(--t-label); color: var(--muted); }
+.tools3d .hint--touch { display: none; }
+@media (pointer: coarse) {
+  .tools3d .hint--mouse { display: none; }
+  .tools3d .hint--touch { display: block; }
+}
+/* không dùng .btn-row của kit: ở khổ điện thoại kit biến nó thành cột và nút phụ thành link chữ */
+.tools3d__btns { display: flex; gap: var(--s-2); margin-left: auto; }
+@media (max-width: 639px) {
+  .tools3d { left: var(--s-3); right: var(--s-3); bottom: var(--s-3); }
+  .tools3d .hint { display: none !important; }
+  .tools3d__btns { width: 100%; }
+  .tools3d__btns .btn { flex: 1; }
+}
+.tools3d .btn[aria-pressed="true"] { border-color: var(--action); color: var(--action); }
+/* nhãn khi rê chuột trong 3D (3d-force-graph 1.80 hiển thị trong .float-tooltip-kap) */
+.float-tooltip-kap { pointer-events: none; background: none !important; padding: 0 !important; }
+.tip3d {
+  display: inline-block; padding: var(--s-1) var(--s-3); border: 1px solid var(--line-strong); border-radius: var(--r-sm);
+  background: var(--surface); color: var(--ink); font: 500 var(--t-small)/1.4 var(--font-text);
+}
+
 /* ---------- chi tiết */
 .detail .kind { font-size: var(--t-label); font-weight: 500; color: var(--muted); }
 .detail h3 { font-family: var(--font-display); font-size: var(--t-card); line-height: 1.3; letter-spacing: -0.01em; margin: var(--s-2) 0 var(--s-4); }
