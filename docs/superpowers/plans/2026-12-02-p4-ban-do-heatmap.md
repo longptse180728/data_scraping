@@ -651,6 +651,14 @@ git check-ignore web/config.js
 ```
 Expected: `True` và `web/config.js`.
 
+- [ ] **Step 2b: Áp dụng skill `design-taste-frontend` (taste-skill 2.5.1) cho phần nhìn**
+
+Skill nằm ở `.claude/skills/design-taste-frontend/` (đọc `SKILL.md`, `references/system.md`, `references/motion.md`, `references/layout-v4.md` trước). Trang này là **màn hình công cụ dữ liệu** (kind `software`), không phải trang giới thiệu công ty, nên chỉ áp những phần hợp:
+- **Áp dụng:** deal bảng màu và cặp font bằng `node .claude/skills/design-taste-frontend/scripts/start.mjs deal --page software --trade "news intelligence" --history .taste-skill/history.json`, lấy palette + pairing đầu tiên rồi `start.mjs css ... --radius sharp`; khối `:root` in ra thay cho token tự viết trong `style.css` (giữ nguyên tên biến của trang bằng cách ánh xạ sang token của skill). Lớp hover/press/focus của `assets/motion` (nút bước khi hover, nhấn khi click, viền focus hiện ngay). Không violet. Kiểm tra bằng `assets/layout/check.mjs` và `scripts/shoot.mjs` ở 1440x900, 1024x768, 768x1024, 390x844 (headless, từng lệnh một, timeout 10 phút, profile trong `.taste-skill/`).
+- **Không áp dụng** (thuộc trang marketing): hero, "một section mỗi màn hình", ảnh chụp, moment, shader/scene, copy-lint cho headline bán hàng. Lý do ghi vào báo cáo cuối task.
+- Thang màu heatmap vẫn là thang tuần tự sáng→đậm của `graph.js` (dữ liệu, không phải màu thương hiệu); màu nhấn của trang lấy từ palette được deal.
+- Ghi kết quả deal (palette, pairing, radius) vào comment đầu `<body>` của `index.html`.
+
 - [ ] **Step 3: Viết `web/index.html`**
 
 ```html

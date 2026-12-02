@@ -1,0 +1,31 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "trinhsat"
+version = "0.1.0"
+requires-python = ">=3.12"
+dependencies = [
+  "httpx>=0.28",
+  "feedparser>=6.0.11",
+  "googlenewsdecoder>=0.2.2",
+  "trafilatura>=2.0",
+  "psycopg[binary]>=3.2",
+  "pydantic>=2.9",
+  "pyyaml>=6.0",
+  "python-dotenv>=1.0",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8"]
+
+[tool.setuptools.packages.find]
+include = ["trinhsat*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = [
+  "slow: chạy model/thư viện nặng (underthesea, bge-m3)",
+  "db: cần TEST_DATABASE_URL trỏ tới dự án Supabase test",
+]

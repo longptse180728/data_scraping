@@ -1,0 +1,45 @@
+schedule_hours: 2
+manual_keywords: []      # để trống; muốn tìm thêm chủ đề thì điền, ví dụ ["xe điện", "bất động sản"]
+trends:
+  url: "https://trends.google.com/trending/rss?geo=VN"
+  inactive_after_days: 3
+crawl:
+  max_active_keywords: 60
+  max_news_calls_per_run: 40
+  max_fetch_per_run: 200
+rss:
+  hl: vi
+  gl: VN
+  ceid: "VN:vi"
+  delay_seconds: [3, 5]
+fetch:
+  timeout_seconds: 15
+  per_domain_delay_seconds: 1
+  retries: 2
+  min_fulltext_chars: 300
+  user_agent: "Mozilla/5.0 (compatible; TrinhSatBot/0.1)"
+expansion:
+  per_run: 5
+  per_day: 10
+  max_depth: 2
+  inactive_after_days: 7
+ai:
+  model: claude-haiku-5-5
+  daily_budget: 300
+  canonical_batch_size: 50
+  relevance_threshold: 0.45
+embeddings:
+  model: BAAI/bge-m3
+  dim: 1024
+dedup:
+  near_dup_cosine: 0.95
+  near_dup_window_days: 7
+links:
+  semantic_min_cosine: 0.80
+  semantic_top_k: 10
+  min_strength: 0.25
+  max_per_article: 15
+  entity_min_co_articles: 2
+storage:
+  db_warn_ratio: 0.8
+  db_limit_bytes: 524288000
