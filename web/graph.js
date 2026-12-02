@@ -1,5 +1,7 @@
-export const HEAT_STOPS = [[255, 245, 204], [254, 178, 76], [240, 59, 32], [128, 0, 38]];
-export const NEUTRAL = "#b8b8b8";
+// Nền tối (#0a0d14): nút càng nóng càng sáng — nâu trầm → cam → hổ phách → vàng nhạt. Không dùng tím.
+export const HEAT_STOPS = [[92, 64, 51], [205, 92, 42], [245, 166, 35], [255, 236, 170]];
+export const NEUTRAL = "#4b5363"; // nút không có dữ liệu ở lớp đang xem
+export const EDGE = "#2a3140";
 
 export function clamp01(t) {
   return Number.isFinite(t) ? Math.min(1, Math.max(0, t)) : 0;
@@ -45,7 +47,7 @@ export function buildGraph(Graph, data, { layer = "press", rand = Math.random } 
     const s = String(e.source);
     const t = String(e.target);
     if (s === t || !g.hasNode(s) || !g.hasNode(t) || g.hasEdge(s, t)) continue;
-    g.addEdge(s, t, { size: 0.5 + 3 * ((e.weight ?? 1) / maxW), color: "#d4d4d4" });
+    g.addEdge(s, t, { size: 0.5 + 3 * ((e.weight ?? 1) / maxW), color: EDGE });
   }
   return g;
 }

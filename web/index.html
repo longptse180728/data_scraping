@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="vi" data-type="software" data-radius="sharp" data-buttons="solid" data-motion>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Trinh Sát: bản đồ tin nóng tiếng Việt</title>
+  <meta name="description" content="Sơ đồ thực thể và bài báo đào từ từ khóa hot Google Trends, tô màu theo độ nóng báo chí và lượt tìm kiếm.">
+  <meta name="page-type" content="software">
+  <meta name="site-kind" content="software">
+  <meta name="theme-color" content="#0a0d14">
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Host+Grotesk:wght@400..700&family=JetBrains+Mono:wght@400..500&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="assets/system.css">
+  <link rel="stylesheet" href="assets/motion/motion.css">
+  <!-- Token do taste-skill deal (start.mjs css --page software --palette blue-black-cornflower --type host --radius sharp) -->
+  <style>
+  :root {
+    --p-bg: #0a0d14; --p-surface: #131824; --p-ink: #e9edf3; --p-muted: #8891a1;
+    --p-accent: #5ab9fc; --p-accent-ink: #0a0d14; --p-action: #5ab9fc; --p-action-ink: #0a0d14;
+    --p-inv-bg: #e9edf3; --p-inv-surface: #d7dbe1; --p-inv-ink: #0a0d14; --p-inv-muted: #54575f;
+    --p-inv-accent: #0a0d14; --p-inv-accent-ink: #e9edf3; --p-inv-action: #0a0d14; --p-inv-action-ink: #e9edf3;
+    --font-display: "Host Grotesk", system-ui, sans-serif;
+    --font-text: "Host Grotesk", system-ui, sans-serif;
+    --font-mono: "JetBrains Mono", ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+    --display-weight: 500;
+    --display-tracking: -0.035em;
+    --display-tracking-xl: -0.04em;
+  }
+  </style>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <!--
+    taste-skill 2.5.1 — kind: software (màn hình công cụ dữ liệu, không phải trang marketing).
+    Deal: palette blue-black-cornflower (nền gần đen cho đồ thị phát sáng, xanh nhấn cho focus/chọn),
+    type host (Host Grotesk + JetBrains Mono cho số), radius sharp, buttons solid.
+    Không dùng: hero, section theo màn hình, ảnh, moment, shader/scene (không hợp màn hình công cụ).
+    Heatmap: thang tuần tự nâu trầm → vàng nhạt (càng nóng càng sáng), tách khỏi màu nhấn.
+  -->
+  <header class="top">
+    <a class="skip-link" href="#detail">Bỏ qua tới chi tiết</a>
+    <a class="brand" href="./" aria-label="Trinh Sát, tải lại bản đồ">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="12" cy="12" r="3" fill="currentColor"/></svg>
+      <span>Trinh Sát</span>
+    </a>
+    <p id="status" class="status" role="status">Đang tải trạng thái…</p>
+  </header>
+
+  <div class="layout">
+    <aside class="panel left" aria-label="Bộ lọc">
+      <h1 class="sr-only">Bản đồ tin nóng</h1>
+      <section>
+        <h2 id="mode-h">Chế độ</h2>
+        <div class="seg" id="mode" role="group" aria-labelledby="mode-h">
+          <button type="button" data-v="entities" aria-pressed="true">Thực thể</button>
+          <button type="button" data-v="articles" aria-pressed="false">Bài báo</button>
+        </div>
+      </section>
+      <section>
+        <h2 id="window-h">Khung thời gian</h2>
+        <div class="seg" id="window" role="group" aria-labelledby="window-h">
+          <button type="button" data-v="24h" aria-pressed="true">24 giờ</button>
+          <button type="button" data-v="7d" aria-pressed="false">7 ngày</button>
+          <button type="button" data-v="30d" aria-pressed="false">30 ngày</button>
+        </div>
+      </section>
+      <section>
+        <h2 id="layer-h">Lớp heatmap</h2>
+        <div class="seg" id="layer" role="group" aria-labelledby="layer-h">
+          <button type="button" data-v="press" aria-pressed="true">Báo chí</button>
+          <button type="button" data-v="search" aria-pressed="false">Tìm kiếm</button>
+        </div>
+        <div class="legend" aria-hidden="true"><span>nguội</span><i></i><span>nóng</span></div>
+      </section>
+      <section id="types-box">
+        <h2>Loại thực thể</h2>
+        <div id="types" class="checks">
+          <label><input type="checkbox" value="PERSON" checked> Người</label>
+          <label><input type="checkbox" value="ORG" checked> Tổ chức</label>
+          <label><input type="checkbox" value="LOC" checked> Địa danh</label>
+          <label><input type="checkbox" value="EVENT" checked> Sự kiện</label>
+          <label><input type="checkbox" value="TOPIC" checked> Chủ đề</label>
+        </div>
+      </section>
+      <section>
+        <h2><label for="search">Tìm trên bản đồ</label></h2>
+        <input id="search" type="search" autocomplete="off" placeholder="Tên thực thể hoặc tiêu đề">
+      </section>
+      <section>
+        <h2>Từ khóa hot</h2>
+        <ul id="trends" class="trends"></ul>
+      </section>
+    </aside>
+
+    <main class="graph-wrap" id="main">
+      <div id="graph" role="img" aria-label="Bản đồ mạng lưới thực thể và bài báo, màu theo độ nóng"></div>
+      <p id="empty" class="empty" hidden>Chưa có dữ liệu trong khung thời gian này.</p>
+    </main>
+
+    <aside class="panel right" id="detail" aria-live="polite" tabindex="-1">
+      <p class="muted">Bấm vào một nút trên bản đồ để xem chi tiết.</p>
+    </aside>
+  </div>
+  <script type="module" src="app.js"></script>
+</body>
+</html>

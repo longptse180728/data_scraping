@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { NEUTRAL, buildGraph, heatColor, nodeSize, normalizeArticles } from "../graph.js";
+import { EDGE, NEUTRAL, buildGraph, heatColor, nodeSize, normalizeArticles } from "../graph.js";
 
 class FakeGraph {
   constructor() { this.nodes = new Map(); this.edges = new Map(); }
@@ -12,12 +12,17 @@ class FakeGraph {
   get size() { return this.edges.size; }
 }
 
-test("heatColor", () => {
-  assert.equal(heatColor(0), "rgb(255,245,204)");
-  assert.equal(heatColor(1), "rgb(128,0,38)");
-  assert.equal(heatColor(0.5), "rgb(247,119,54)");
-  assert.equal(heatColor(7), "rgb(128,0,38)");
-  assert.equal(heatColor(NaN), "rgb(255,245,204)");
+test("heatColor: nền tối, càng nóng càng sáng", () => {
+  assert.equal(heatColor(0), "rgb(92,64,51)");
+  assert.equal(heatColor(1), "rgb(255,236,170)");
+  assert.equal(heatColor(0.5), "rgb(225,129,39)");
+  assert.equal(heatColor(7), "rgb(255,236,170)");
+  assert.equal(heatColor(NaN), "rgb(92,64,51)");
+});
+
+test("NEUTRAL và màu cạnh hợp nền tối", () => {
+  assert.equal(NEUTRAL, "#4b5363");
+  assert.equal(EDGE, "#2a3140");
 });
 
 test("nodeSize", () => {
