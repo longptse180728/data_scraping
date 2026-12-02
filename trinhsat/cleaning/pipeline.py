@@ -55,9 +55,15 @@ def clean_raw(raw: dict, now: datetime, min_fulltext_chars: int = 300) -> CleanA
     if not title:
         return Rejected("missing_required", "title")
 
-    published = pick_published([meta.get("published_meta"), raw.get("rss_published"), meta.get("date_raw")], now)
+    # Với bài từ Trends, rss_published là thời điểm từ khóa lên hot, không phải giờ đăng bài:
+    # chỉ dùng khi không còn nguồn nào khác.
+    if raw.get("origin") == "trends":
+        candidates = [meta.get("published_meta"), meta.get("date_raw"), raw.get("rss_published")]
+    else:
+        candidates = [meta.get("published_meta"), raw.get("rss_published"), meta.get("date_raw")]
+    published = pick_published(candidates, now)
     if published is None:
-        return Rejected("missing_date", str([meta.get("published_meta"), raw.get("rss_published"), meta.get("date_raw")]))
+        return Rejected("missing_date", str(candidates))
 
     description = clean_text(strip_html(raw.get("rss_description")))
     full = clean_text(raw.get("raw_text"))

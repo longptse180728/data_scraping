@@ -16,11 +16,14 @@ from dotenv import load_dotenv
 from trinhsat.config import Config, load_config
 from trinhsat.google_http import GoogleBlocked
 from trinhsat.keywords import order_keywords
+import traceback
+
+from trinhsat.cleaning.pipeline import Rejected, clean_raw
 
 log = logging.getLogger("trinhsat")
 
 STAT_KEYS = ["trends", "trend_news_new", "keywords_called", "news_new", "fetched_ok", "no_fulltext",
-             "unresolved", "failed"]
+             "unresolved", "failed", "articles_new", "articles_updated", "dup_url", "dup_hash", "quarantined"]
 
 
 class LockHeld(Exception):
@@ -148,6 +151,26 @@ class Pipeline:
         self.db.save_fetch(row["id"], status="failed", meta={"reason": f"exception:{type(e).__name__}"})
         self.stats["failed"] += 1
 
+    def step_clean(self) -> None:
+        now = self.now()
+        outcome_key = {"new": "articles_new", "updated": "articles_updated", "dup_url": "dup_url",
+                       "dup_hash": "dup_hash"}
+        for raw in self.db.raws_to_clean(self.cfg.crawl.max_fetch_per_run):
+            try:
+                out = clean_raw(raw, now, self.cfg.fetch.min_fulltext_chars)
+                if isinstance(out, Rejected):
+                    self.db.quarantine(raw["id"], "clean", out.reason, out.detail)
+                    self.stats["quarantined"] += 1
+                else:
+                    self.stats[outcome_key[self.db.save_article(raw["id"], out)]] += 1
+            except Exception as e:
+                if type(e).__module__.startswith("psycopg"):
+                    raise
+                log.exception("Lỗi khi làm sạch bài %s", raw["id"])
+                self.db.quarantine(raw["id"], "clean", "exception", traceback.format_exc(limit=5)[-2000:])
+                self.stats["quarantined"] += 1
+            self.db.mark_cleaned(raw["id"])
+
     def _check_size(self) -> int | None:
         size = self.db.db_size_bytes()
         st = self.cfg.storage
@@ -165,6 +188,7 @@ class Pipeline:
             self.step_keywords()
             self.step_news(max_keywords, limit)
             self.step_fetch()
+            self.step_clean()
             size = self._check_size()
             status = "blocked" if self.blocked else ("partial" if self.warnings else "ok")
             return status
