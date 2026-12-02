@@ -335,19 +335,22 @@ class Pipeline:
 
 
 def setup_logging(log_dir: Path = Path("logs")) -> None:
-    log_dir.mkdir(exist_ok=True)
-    if hasattr(sys.stdout, "reconfigure"):
-        sys.stdout.reconfigure(encoding="utf-8")
-        sys.stderr.reconfigure(encoding="utf-8")
+    log_dir.mkdir(parents=True, exist_ok=True)
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8")
     fmt = logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s")
     fh = logging.handlers.RotatingFileHandler(log_dir / "trinhsat.log", maxBytes=5 * 1024 * 1024,
                                               backupCount=5, encoding="utf-8")
     fh.setFormatter(fmt)
-    sh = logging.StreamHandler()
-    sh.setFormatter(fmt)
+    handlers: list[logging.Handler] = [fh]
+    if sys.stderr is not None:  # pythonw.exe (tác vụ chạy nền, không cửa sổ) không có console
+        sh = logging.StreamHandler()
+        sh.setFormatter(fmt)
+        handlers.append(sh)
     root = logging.getLogger()
     root.setLevel(logging.INFO)
-    root.handlers[:] = [fh, sh]
+    root.handlers[:] = handlers
 
 
 def parse_args(argv=None):

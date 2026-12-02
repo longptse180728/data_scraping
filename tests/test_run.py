@@ -169,3 +169,27 @@ def test_run_lock_removes_stale(tmp_path):
     os.utime(lock, (0, 0))
     with run_lock(lock):
         pass
+
+
+def test_setup_logging_without_console(tmp_path, monkeypatch):
+    # pythonw.exe (tác vụ chạy nền, không cửa sổ) có sys.stdout / sys.stderr = None.
+    import logging
+    import sys
+
+    from trinhsat.run import setup_logging
+
+    monkeypatch.setattr(sys, "stdout", None)
+    monkeypatch.setattr(sys, "stderr", None)
+    root = logging.getLogger()
+    saved = root.handlers[:]
+    try:
+        setup_logging(tmp_path / "logs")
+        assert [type(h).__name__ for h in root.handlers] == ["RotatingFileHandler"]
+        logging.getLogger("trinhsat").warning("chạy nền không cửa sổ")
+        for h in root.handlers:
+            h.flush()
+        assert "chạy nền không cửa sổ" in (tmp_path / "logs" / "trinhsat.log").read_text(encoding="utf-8")
+    finally:
+        for h in root.handlers:
+            h.close()
+        root.handlers[:] = saved

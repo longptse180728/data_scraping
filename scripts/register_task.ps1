@@ -1,7 +1,8 @@
 ﻿# Đăng ký tác vụ "TrinhSat" chạy mỗi 2 giờ, không chạy chồng.
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
-$python = Join-Path $root ".venv\Scripts\python.exe"
+# pythonw.exe: chạy nền không mở cửa sổ console (đóng cửa sổ console sẽ dừng lượt chạy giữa chừng)
+$python = Join-Path $root ".venv\Scripts\pythonw.exe"
 if (-not (Test-Path $python)) { throw "Không thấy $python — hãy tạo .venv trước." }
 
 $action = New-ScheduledTaskAction -Execute $python -Argument "-X utf8 -m trinhsat.run" -WorkingDirectory $root
