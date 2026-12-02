@@ -118,6 +118,21 @@ def test_step_ai_budget_exhausted_queues():
     assert p.stats["ai_calls"] == 0
 
 
+def test_step_ai_api_error_is_warning_not_crash():
+    class BrokenLlm:
+        def complete(self, system, user):
+            raise RuntimeError("credit balance is too low")
+
+    db = GraphFakeDb()
+    p = make(db)
+    p.llm = BrokenLlm()
+    p.stats = {k: 0 for k in __import__("trinhsat.run", fromlist=["STAT_KEYS"]).STAT_KEYS}
+    p.warnings = []
+    p.step_ai()
+    assert p.warnings == ["ai_error:RuntimeError"]
+    assert "a" not in db.ai_status  # bài giữ trạng thái chờ để lượt sau thử lại
+
+
 def test_step_link():
     db = GraphFakeDb()
     p = make(db)

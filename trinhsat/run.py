@@ -258,6 +258,12 @@ class Pipeline:
             self._ai_articles(llm, budget)
         except BudgetExhausted:
             log.info("Hết ngân sách AI hôm nay")
+        except Exception as e:
+            if type(e).__module__.startswith("psycopg"):
+                raise
+            # Lỗi phía AI (hết credit, khóa sai, mạng...): bỏ qua AI ở lượt này, bài giữ trạng thái chờ.
+            log.exception("Lỗi khi gọi AI")
+            self.warn(f"ai_error:{type(e).__name__}")
         self.stats["ai_calls"] += budget.used - start
 
     def step_link(self) -> None:
