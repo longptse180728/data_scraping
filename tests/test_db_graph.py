@@ -158,3 +158,22 @@ def test_merge_duplicate_names(pg):
     assert pg.execute("SELECT canonical_status FROM entities WHERE id = %s", (e["LOC"],)).fetchone()["canonical_status"] == "pending"
     m = pg.execute("SELECT article_id, count FROM mentions WHERE entity_id = %s ORDER BY count", (e["LOC"],)).fetchall()
     assert [r["count"] for r in m] == [1, 2]
+
+
+def test_expansion_candidates_count_roots(pg):
+    db = Db(pg)
+    k1, (a,) = make_articles(db, 1)
+    k2 = db.upsert_trend("bóng đá", None, NOW)
+    db.insert_raw_news(k2, NewsItem("g-x", "t", "https://news.google.com/x", None, None, None, None))
+    rid = next(r["id"] for r in db.pending_raw(10) if r["google_url"] == "https://news.google.com/x")
+    db.save_fetch(rid, status="ok")
+    db.save_article(rid, CleanArticle(url="https://x.vn/a", url_is_google=False, title="X", body="nội dung x " * 40,
+                                      description="", source_domain="x.vn", source_name="X", author=None, image_url=None,
+                                      published_at=NOW - timedelta(hours=1), content_hash="hx", has_fulltext=True))
+    b = next(r["id"] for r in db.articles_to_enrich(10) if r["id"] != a)
+    db.add_auto_keyword("sjc", k1, 1)
+    db.replace_ner_mentions(a, Counter({("Hà Nội", "LOC"): 1, ("SJC", "ORG"): 1}))
+    db.replace_ner_mentions(b, Counter({("Hà Nội", "LOC"): 1}))
+    db.refresh_graph_views()
+    roots = {c["name"]: c["n_roots"] for c in db.expansion_candidates()}
+    assert roots == {"Hà Nội": 2, "SJC": 1}

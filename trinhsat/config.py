@@ -40,6 +40,7 @@ class ExpansionCfg(BaseModel):
     per_day: int = 10
     max_depth: int = 2
     inactive_after_days: int = 7
+    max_roots: int = 3  # bỏ qua thực thể xuất hiện cùng từ ngần này từ khóa gốc khác nhau trở lên
 
 
 class AiCfg(BaseModel):

@@ -23,6 +23,7 @@ expansion:
   per_day: 10
   max_depth: 2
   inactive_after_days: 7
+  max_roots: 3            # bỏ qua thực thể quá chung (vd. "hà nội") khi tự mở rộng
 ai:
   provider: gemini                 # anthropic | gemini
   model: gemini-3.5-flash-lite     # với anthropic: claude-haiku-5-5

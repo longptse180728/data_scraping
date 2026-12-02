@@ -435,16 +435,26 @@ class Db:
             self.conn.execute(f"REFRESH MATERIALIZED VIEW {view}")
 
     def expansion_candidates(self, limit: int = 200) -> list[dict]:
+        # n_roots: số từ khóa gốc (độ sâu 0, lần ngược tối đa 2 bậc) khác nhau mà thực thể xuất hiện cùng
         return self._all(
-            "SELECT e.id AS entity_id, e.name, h.score, k.id AS keyword_id, k.depth AS keyword_depth"
+            "WITH roots AS ("
+            "  SELECT m.entity_id, count(DISTINCT coalesce(gp.id, p.id, kk.id)) AS n_roots FROM mentions m"
+            "  JOIN articles a ON a.id = m.article_id AND a.duplicate_of IS NULL"
+            "  JOIN raw_articles r ON r.id = a.raw_id"
+            "  JOIN keywords kk ON kk.id = r.keyword_id"
+            "  LEFT JOIN keywords p ON p.id = kk.parent_id"
+            "  LEFT JOIN keywords gp ON gp.id = p.parent_id"
+            "  GROUP BY m.entity_id)"
+            " SELECT e.id AS entity_id, e.name, h.score, k.id AS keyword_id, k.depth AS keyword_depth, ro.n_roots"
             " FROM hotness h"
+            " JOIN roots ro ON ro.entity_id = h.entity_id"
             " JOIN entities e ON e.id = h.entity_id"
             " JOIN mentions m ON m.entity_id = e.id"
             " JOIN articles a ON a.id = m.article_id AND a.duplicate_of IS NULL"
             " JOIN raw_articles r ON r.id = a.raw_id"
             " JOIN keywords k ON k.id = r.keyword_id AND k.active"
             " WHERE h.time_window = '24h'"
-            " GROUP BY e.id, e.name, h.score, k.id, k.depth"
+            " GROUP BY e.id, e.name, h.score, k.id, k.depth, ro.n_roots"
             " ORDER BY h.score DESC, e.id, k.depth LIMIT %s",
             (limit,),
         )

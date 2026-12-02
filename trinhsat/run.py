@@ -291,7 +291,7 @@ class Pipeline:
         now = self.now()
         E = self.cfg.expansion
         picks = pick_expansions(self.db.expansion_candidates(200), self.db.keyword_terms(), E.per_run,
-                                E.per_day - self.db.auto_created_on(now.date()), E.max_depth)
+                                E.per_day - self.db.auto_created_on(now.date()), E.max_depth, E.max_roots)
         for pick in picks:
             if self.db.add_auto_keyword(pick["term"], pick["parent_id"], pick["depth"]):
                 self.stats["keywords_added"] += 1
