@@ -144,7 +144,7 @@ def test_canonical_merges_by_alias_across_types(pg):
 def test_merge_duplicate_names(pg):
     db = Db(pg)
     _, (a, b) = make_articles(db, 2)
-    pg.execute("INSERT INTO entities(name, type, canonical_status) VALUES ('Nga', 'PERSON', 'done'), ('Nga', 'LOC', 'done')")
+    pg.execute("INSERT INTO entities(name, type, canonical_status) VALUES ('Nga', 'PERSON', 'done'), ('Nga', 'LOC', 'pending')")
     e = {r["type"]: r["id"] for r in pg.execute("SELECT id, type FROM entities WHERE name = 'Nga'").fetchall()}
     for aid in (a, b):
         pg.execute("INSERT INTO mentions(article_id, entity_id, count, source, confidence) VALUES (%s, %s, 1, 'ner', 0.6)",
@@ -154,5 +154,7 @@ def test_merge_duplicate_names(pg):
     assert db.merge_duplicate_names() == 1
     rows = pg.execute("SELECT id, type FROM entities WHERE name = 'Nga'").fetchall()
     assert rows == [{"id": e["LOC"], "type": "LOC"}]  # giữ thực thể có nhiều bài nhắc hơn
+    # gộp không phải là chuẩn hóa: bản được giữ vẫn chờ AI kiểm tra tên và loại
+    assert pg.execute("SELECT canonical_status FROM entities WHERE id = %s", (e["LOC"],)).fetchone()["canonical_status"] == "pending"
     m = pg.execute("SELECT article_id, count FROM mentions WHERE entity_id = %s ORDER BY count", (e["LOC"],)).fetchall()
     assert [r["count"] for r in m] == [1, 2]

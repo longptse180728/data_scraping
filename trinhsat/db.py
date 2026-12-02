@@ -310,7 +310,6 @@ class Db:
         self.conn.execute("DELETE FROM mentions WHERE entity_id = %s", (src_id,))
         self.conn.execute("UPDATE entity_aliases SET entity_id = %s WHERE entity_id = %s", (dst_id, src_id))
         self.conn.execute("DELETE FROM entities WHERE id = %s", (src_id,))
-        self.conn.execute("UPDATE entities SET canonical_status = 'done' WHERE id = %s", (dst_id,))
 
     def merge_duplicate_names(self) -> int:
         """Gộp các thực thể trùng tên khác loại (vd. "Nga"/PERSON và "Nga"/LOC) vào bản được nhiều bài nhắc nhất."""
@@ -334,6 +333,7 @@ class Db:
             if target and target["id"] != entity_id:
                 final = target["id"]
                 self._merge_entity(entity_id, final)
+                self.conn.execute("UPDATE entities SET canonical_status = 'done' WHERE id = %s", (final,))
             else:
                 final = entity_id
                 self.conn.execute("UPDATE entities SET name = %s, type = %s, canonical_status = 'done' WHERE id = %s",
