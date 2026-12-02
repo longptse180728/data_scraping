@@ -1,0 +1,30 @@
+import pytest
+
+from trinhsat.entities.ner import extract_entities, spans_from_tags
+
+# Định dạng thật của underthesea 9.5: (từ, POS, chunk, NER)
+SENT = [("Ông", "Nc", "B-NP", "O"), ("Nguyễn Văn An", "Np", "B-NP", "B-PER"), (",", "CH", "O", "O"),
+        ("Công ty", "N", "B-NP", "B-ORG"), ("VinFast", "Np", "I-NP", "I-ORG"), ("đến", "V", "B-VP", "O"),
+        ("Thành phố", "N", "B-NP", "B-LOC"), ("Hồ Chí Minh", "Np", "B-NP", "I-LOC"), (".", "CH", "O", "O")]
+
+
+def test_spans_from_tags():
+    assert spans_from_tags(SENT) == [("Nguyễn Văn An", "PERSON"), ("Công ty VinFast", "ORG"),
+                                     ("Thành phố Hồ Chí Minh", "LOC")]
+
+
+def test_spans_skip_misc_and_short():
+    toks = [("X", "Np", "B-NP", "B-PER"), ("Euro", "Np", "B-NP", "B-MISC"), ("Hà_Nội", "Np", "B-NP", "B-LOC")]
+    assert spans_from_tags(toks) == [("Hà Nội", "LOC")]
+
+
+def test_extract_entities_counts_across_sentences():
+    c = extract_entities("câu 1. câu 2.", ner_fn=lambda s: SENT, sent_fn=lambda t: ["câu 1.", "câu 2."])
+    assert c[("Nguyễn Văn An", "PERSON")] == 2
+    assert len(c) == 3
+
+
+@pytest.mark.slow
+def test_extract_entities_real_underthesea():
+    c = extract_entities("Ông Nguyễn Văn An đã đến Thành phố Hồ Chí Minh hôm qua.")
+    assert ("Nguyễn Văn An", "PERSON") in c
