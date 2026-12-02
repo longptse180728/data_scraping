@@ -101,14 +101,19 @@ class BudgetedLlm:
 
 
 class AnthropicLlm:
-    def __init__(self, model: str, api_key: str | None = None, max_tokens: int = 1500):
+    """Claude Haiku 5.5 bật suy nghĩ thích ứng mặc định ở effort 'medium' (token suy nghĩ cũng tính phí);
+    trích chủ đề/thực thể là việc đơn giản nên dùng effort 'low'. max_tokens chừa chỗ cho phần suy nghĩ."""
+
+    def __init__(self, model: str, api_key: str | None = None, max_tokens: int = 4000, effort: str = "low"):
         import anthropic
 
         self.client = anthropic.Anthropic(api_key=api_key, max_retries=2)
         self.model = model
         self.max_tokens = max_tokens
+        self.effort = effort
 
     def complete(self, system: str, user: str) -> str:
         msg = self.client.messages.create(model=self.model, max_tokens=self.max_tokens, system=system,
+                                          output_config={"effort": self.effort},
                                           messages=[{"role": "user", "content": user}])
         return "".join(b.text for b in msg.content if getattr(b, "type", "") == "text")

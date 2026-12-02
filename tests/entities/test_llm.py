@@ -55,6 +55,27 @@ def test_prompts():
     assert "JSON" in CANON_SYSTEM and "JSON" in TOPICS_SYSTEM
 
 
+def test_anthropic_llm_sends_low_effort_and_reads_text(monkeypatch):
+    from types import SimpleNamespace
+
+    from trinhsat.entities.llm import AnthropicLlm
+
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-test")
+    llm = AnthropicLlm("claude-haiku-5-5")
+    seen = {}
+
+    def fake_create(**kw):
+        seen.update(kw)
+        return SimpleNamespace(content=[SimpleNamespace(type="thinking", thinking=""),
+                                        SimpleNamespace(type="text", text='{"topics": []}')])
+
+    monkeypatch.setattr(llm.client.messages, "create", fake_create)
+    assert llm.complete("sys", "user") == '{"topics": []}'
+    assert seen["model"] == "claude-haiku-5-5"
+    assert seen["output_config"] == {"effort": "low"}
+    assert seen["max_tokens"] == 4000
+
+
 @pytest.mark.slow
 def test_anthropic_real():
     if not os.environ.get("ANTHROPIC_API_KEY"):
