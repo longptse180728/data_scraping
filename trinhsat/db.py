@@ -4,6 +4,10 @@ import psycopg
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
+from trinhsat.embeddings import parse_pgvector, to_pgvector
+from trinhsat.entities.canonical import alias_norm
+from trinhsat.graph import idf
+
 
 def connect(dsn: str) -> psycopg.Connection:
     # prepare_threshold=None: tương thích pooler của Supabase.
@@ -211,3 +215,243 @@ class Db:
                     (aid, q.raw_text, q.kind, q.value, q.unit, q.currency),
                 )
         return "dup_hash" if dup else ("updated" if existed else "new")
+
+    # --- đồ thị (Kế hoạch 3) ---
+    def articles_to_enrich(self, limit: int) -> list[dict]:
+        return self._all(
+            "SELECT id, title, body, published_at, duplicate_of FROM articles WHERE status = 'cleaned'"
+            " ORDER BY published_at, created_at LIMIT %s",
+            (limit,),
+        )
+
+    def set_embedding(self, aid, vec) -> None:
+        self.conn.execute("UPDATE articles SET embedding = %s::vector WHERE id = %s", (to_pgvector(vec), aid))
+
+    def nearest_original(self, aid, vec, published_at, window_days: int):
+        row = self._one(
+            "SELECT id, 1 - (embedding <=> %(v)s::vector) AS cos FROM articles"
+            " WHERE id <> %(id)s AND duplicate_of IS NULL AND embedding IS NOT NULL"
+            " AND published_at BETWEEN %(p)s - make_interval(days => %(d)s) AND %(p)s"
+            " ORDER BY embedding <=> %(v)s::vector LIMIT 1",
+            {"v": to_pgvector(vec), "id": aid, "p": published_at, "d": window_days},
+        )
+        return (row["id"], float(row["cos"])) if row else None
+
+    def set_near_duplicate(self, aid, orig_id, score) -> None:
+        self.conn.execute("UPDATE articles SET duplicate_of = %s, near_dup_score = %s WHERE id = %s",
+                          (orig_id, score, aid))
+
+    def resolve_entity(self, name: str, type_: str) -> int:
+        key = alias_norm(name)
+        row = self._one("SELECT entity_id FROM entity_aliases WHERE alias_norm = %s", (key,))
+        if row:
+            return row["entity_id"]
+        status = "done" if type_ in ("TOPIC", "EVENT") else "pending"
+        eid = self._one(
+            "INSERT INTO entities(name, type, canonical_status) VALUES (%s, %s, %s)"
+            " ON CONFLICT (name, type) DO UPDATE SET name = EXCLUDED.name RETURNING id",
+            (name, type_, status),
+        )["id"]
+        self.conn.execute("INSERT INTO entity_aliases(alias_norm, entity_id) VALUES (%s, %s) ON CONFLICT DO NOTHING",
+                          (key, eid))
+        return eid
+
+    def _upsert_mention(self, aid, eid, count, source, confidence) -> None:
+        self.conn.execute(
+            "INSERT INTO mentions(article_id, entity_id, count, source, confidence) VALUES (%s, %s, %s, %s, %s)"
+            " ON CONFLICT (article_id, entity_id) DO UPDATE SET count = mentions.count + EXCLUDED.count,"
+            " source = CASE WHEN EXCLUDED.source = 'llm' THEN 'llm' ELSE mentions.source END,"
+            " confidence = greatest(mentions.confidence, EXCLUDED.confidence)",
+            (aid, eid, count, source, confidence),
+        )
+
+    def replace_ner_mentions(self, aid, counts) -> None:
+        with self.conn.transaction():
+            self.conn.execute("DELETE FROM mentions WHERE article_id = %s AND source = 'ner'", (aid,))
+            for (name, type_), n in counts.items():
+                self._upsert_mention(aid, self.resolve_entity(name, type_), min(n, 32767), "ner", 0.6)
+
+    def clear_mentions(self, aid) -> None:
+        self.conn.execute("DELETE FROM mentions WHERE article_id = %s", (aid,))
+
+    def add_llm_mentions(self, aid, items) -> None:
+        with self.conn.transaction():
+            for name, type_ in items:
+                if name and name.strip():
+                    self._upsert_mention(aid, self.resolve_entity(name.strip(), type_), 1, "llm", 0.9)
+
+    def set_article_status(self, aid, status: str) -> None:
+        self.conn.execute("UPDATE articles SET status = %s, updated_at = now() WHERE id = %s", (status, aid))
+
+    def set_ai_status(self, aid, status: str) -> None:
+        # Bài đã có kết quả AI → đưa về 'enriched' để bước liên kết tính lại với thực thể mới.
+        self.conn.execute(
+            "UPDATE articles SET ai_status = %s,"
+            " status = CASE WHEN %s = 'done' AND status = 'linked' THEN 'enriched' ELSE status END WHERE id = %s",
+            (status, status, aid),
+        )
+
+    def pending_entities(self, limit: int) -> list[dict]:
+        return self._all(
+            "SELECT id, name, type FROM entities WHERE canonical_status = 'pending'"
+            " AND type IN ('PERSON', 'ORG', 'LOC') ORDER BY id LIMIT %s",
+            (limit,),
+        )
+
+    def apply_canonical(self, entity_id: int, name: str, type_: str) -> int:
+        with self.conn.transaction():
+            target = self._one("SELECT id FROM entities WHERE name = %s AND type = %s", (name, type_))
+            if target and target["id"] != entity_id:
+                final = target["id"]
+                self.conn.execute(
+                    "INSERT INTO mentions(article_id, entity_id, count, source, confidence)"
+                    " SELECT article_id, %s, count, source, confidence FROM mentions WHERE entity_id = %s"
+                    " ON CONFLICT (article_id, entity_id) DO UPDATE SET count = mentions.count + EXCLUDED.count,"
+                    " confidence = greatest(mentions.confidence, EXCLUDED.confidence)",
+                    (final, entity_id),
+                )
+                self.conn.execute("DELETE FROM mentions WHERE entity_id = %s", (entity_id,))
+                self.conn.execute("UPDATE entity_aliases SET entity_id = %s WHERE entity_id = %s", (final, entity_id))
+                self.conn.execute("DELETE FROM entities WHERE id = %s", (entity_id,))
+                self.conn.execute("UPDATE entities SET canonical_status = 'done' WHERE id = %s", (final,))
+            else:
+                final = entity_id
+                self.conn.execute("UPDATE entities SET name = %s, type = %s, canonical_status = 'done' WHERE id = %s",
+                                  (name, type_, entity_id))
+            self.conn.execute(
+                "INSERT INTO entity_aliases(alias_norm, entity_id) VALUES (%s, %s)"
+                " ON CONFLICT (alias_norm) DO UPDATE SET entity_id = EXCLUDED.entity_id",
+                (alias_norm(name), final),
+            )
+        return final
+
+    def mark_entities_done(self, ids) -> None:
+        self.conn.execute("UPDATE entities SET canonical_status = 'done' WHERE id = ANY(%s)", (list(ids),))
+
+    def ai_calls_today(self, day) -> int:
+        row = self._one("SELECT calls FROM ai_calls_daily WHERE day = %s", (day,))
+        return row["calls"] if row else 0
+
+    def add_ai_call(self, day) -> None:
+        self.conn.execute("INSERT INTO ai_calls_daily(day, calls) VALUES (%s, 1)"
+                          " ON CONFLICT (day) DO UPDATE SET calls = ai_calls_daily.calls + 1", (day,))
+
+    def articles_for_ai(self, limit: int) -> list[dict]:
+        rows = self._all(
+            "SELECT id, title, body, embedding::text AS embedding FROM articles"
+            " WHERE status IN ('enriched', 'linked') AND ai_status IN ('none', 'queued')"
+            " AND duplicate_of IS NULL AND embedding IS NOT NULL ORDER BY published_at DESC LIMIT %s",
+            (limit,),
+        )
+        return [{**r, "embedding": parse_pgvector(r["embedding"])} for r in rows]
+
+    def keywords_missing_embedding(self) -> list[dict]:
+        return self._all("SELECT id, term FROM keywords WHERE active AND depth = 0 AND embedding IS NULL ORDER BY id")
+
+    def set_keyword_embedding(self, kid, vec) -> None:
+        self.conn.execute("UPDATE keywords SET embedding = %s::vector WHERE id = %s", (to_pgvector(vec), kid))
+
+    def seed_embeddings(self) -> list[list[float]]:
+        rows = self._all("SELECT embedding::text AS e FROM keywords WHERE active AND depth = 0 AND embedding IS NOT NULL")
+        return [parse_pgvector(r["e"]) for r in rows]
+
+    def articles_to_link(self, limit: int) -> list[dict]:
+        return self._all("SELECT id, duplicate_of FROM articles WHERE status = 'enriched'"
+                         " ORDER BY published_at, created_at LIMIT %s", (limit,))
+
+    def semantic_neighbors(self, aid, top_k: int) -> dict:
+        rows = self._all(
+            "SELECT b.id, 1 - (b.embedding <=> a.embedding) AS cos FROM articles a,"
+            " LATERAL (SELECT id, embedding FROM articles b WHERE b.id <> a.id AND b.duplicate_of IS NULL"
+            "          AND b.embedding IS NOT NULL ORDER BY b.embedding <=> a.embedding LIMIT %s) b"
+            " WHERE a.id = %s",
+            (top_k, aid),
+        )
+        return {r["id"]: float(r["cos"]) for r in rows}
+
+    def entity_neighbors(self, aid, limit: int = 50) -> list:
+        rows = self._all(
+            "SELECT m2.article_id AS id, count(*) AS shared FROM mentions m1"
+            " JOIN mentions m2 ON m2.entity_id = m1.entity_id AND m2.article_id <> m1.article_id"
+            " JOIN articles b ON b.id = m2.article_id AND b.duplicate_of IS NULL"
+            " WHERE m1.article_id = %s GROUP BY m2.article_id ORDER BY shared DESC, m2.article_id LIMIT %s",
+            (aid, limit),
+        )
+        return [r["id"] for r in rows]
+
+    def entity_weights(self, ids) -> dict:
+        ids = list(ids)
+        n = self._one("SELECT count(*) AS n FROM articles WHERE duplicate_of IS NULL")["n"]
+        rows = self._all(
+            "WITH df AS ("
+            "  SELECT m.entity_id, count(DISTINCT m.article_id) AS df FROM mentions m"
+            "  JOIN articles a ON a.id = m.article_id AND a.duplicate_of IS NULL"
+            "  WHERE m.entity_id IN (SELECT entity_id FROM mentions WHERE article_id = ANY(%s))"
+            "  GROUP BY m.entity_id)"
+            " SELECT m.article_id, m.entity_id, df.df FROM mentions m JOIN df USING (entity_id)"
+            " WHERE m.article_id = ANY(%s)",
+            (ids, ids),
+        )
+        out: dict = {}
+        for r in rows:
+            out.setdefault(r["article_id"], {})[r["entity_id"]] = idf(n, r["df"])
+        return out
+
+    def replace_article_links(self, aid, links) -> None:
+        with self.conn.transaction():
+            self.conn.execute("DELETE FROM article_links WHERE a_id = %s OR b_id = %s", (aid, aid))
+            for l in links:
+                a, b = (aid, l.other_id) if aid < l.other_id else (l.other_id, aid)
+                self.conn.execute(
+                    "INSERT INTO article_links(a_id, b_id, entity_score, semantic_score, strength)"
+                    " VALUES (%s, %s, %s, %s, %s) ON CONFLICT (a_id, b_id) DO UPDATE SET"
+                    " entity_score = EXCLUDED.entity_score, semantic_score = EXCLUDED.semantic_score,"
+                    " strength = EXCLUDED.strength",
+                    (a, b, l.entity_score, l.semantic_score, l.strength),
+                )
+
+    def refresh_graph_views(self) -> None:
+        for view in ("entity_links", "hotness", "search_hotness"):
+            self.conn.execute(f"REFRESH MATERIALIZED VIEW {view}")
+
+    def expansion_candidates(self, limit: int = 200) -> list[dict]:
+        return self._all(
+            "SELECT e.id AS entity_id, e.name, h.score, k.id AS keyword_id, k.depth AS keyword_depth"
+            " FROM hotness h"
+            " JOIN entities e ON e.id = h.entity_id"
+            " JOIN mentions m ON m.entity_id = e.id"
+            " JOIN articles a ON a.id = m.article_id AND a.duplicate_of IS NULL"
+            " JOIN raw_articles r ON r.id = a.raw_id"
+            " JOIN keywords k ON k.id = r.keyword_id AND k.active"
+            " WHERE h.time_window = '24h'"
+            " GROUP BY e.id, e.name, h.score, k.id, k.depth"
+            " ORDER BY h.score DESC, e.id, k.depth LIMIT %s",
+            (limit,),
+        )
+
+    def keyword_terms(self) -> set[str]:
+        return {r["term"] for r in self._all("SELECT term FROM keywords")}
+
+    def auto_created_on(self, day) -> int:
+        return self._one("SELECT count(*) AS n FROM keywords WHERE origin = 'auto'"
+                         " AND created_at >= %s::date AND created_at < %s::date + 1", (day, day))["n"]
+
+    def add_auto_keyword(self, term: str, parent_id: int, depth: int) -> bool:
+        row = self._one("INSERT INTO keywords(term, depth, parent_id, origin) VALUES (%s, %s, %s, 'auto')"
+                        " ON CONFLICT (term) DO NOTHING RETURNING id", (term, depth, parent_id))
+        return row is not None
+
+    def apply_auto_lifecycle(self, now, inactive_days: int) -> None:
+        self.conn.execute(
+            "UPDATE keywords SET active = false WHERE origin = 'auto' AND active"
+            " AND coalesce(last_new_article_at, created_at) < %s - make_interval(days => %s)",
+            (now, inactive_days),
+        )
+        for _ in range(2):  # độ sâu tối đa 2: lan truyền hai lần
+            self.conn.execute(
+                "UPDATE keywords k SET active = false FROM keywords p"
+                " WHERE k.origin = 'auto' AND k.active AND k.parent_id = p.id AND NOT p.active"
+            )
+
+    def deactivate_keywords(self, ids) -> None:
+        self.conn.execute("UPDATE keywords SET active = false WHERE id = ANY(%s)", (list(ids),))
