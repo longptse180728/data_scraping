@@ -1,4 +1,4 @@
-# Đăng ký tác vụ "TrinhSat" chạy mỗi 2 giờ, không chạy chồng.
+﻿# Đăng ký tác vụ "TrinhSat" chạy mỗi 2 giờ, không chạy chồng.
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
 $python = Join-Path $root ".venv\Scripts\python.exe"
