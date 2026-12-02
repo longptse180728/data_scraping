@@ -24,9 +24,32 @@ powershell -ExecutionPolicy Bypass -File scripts\register_task.ps1              
 
 Muốn tìm thêm chủ đề: điền `manual_keywords` trong `config.yaml` (tối đa 10).
 
+Lần chạy thật đầu tiên tải model `BAAI/bge-m3` (~2 GB) về máy, mất khoảng 30 phút.
+
+## AI (chủ đề, sự kiện, chuẩn hóa tên thực thể)
+
+Chọn trong `config.yaml`, khóa đặt trong `.env`:
+
+| `ai.provider` | `ai.model` | Khóa trong `.env` | Ghi chú |
+|---|---|---|---|
+| `gemini` | `gemini-3.5-flash-lite` | `GEMINI_API_KEY` | Gói miễn phí; `ai.min_interval_seconds: 6` để không vượt giới hạn mỗi phút |
+| `anthropic` | `claude-haiku-5-5` | `ANTHROPIC_API_KEY` | Trả theo credit API (không dùng hạn mức gói Claude Pro/Max) |
+
+Không có khóa, hoặc AI báo lỗi: lượt chạy vẫn chạy tiếp các bước khác và ghi cảnh báo `ai_error`; bài chờ AI ở lượt sau. Tối đa `ai.daily_budget` (300) lần gọi mỗi ngày.
+
+## Bản đồ
+
+```powershell
+Copy-Item web\config.example.js web\config.js   # rồi điền Project URL + anon/publishable key (không dùng secret key)
+python -m http.server 8000 --bind 127.0.0.1 -d web
+```
+
+Mở http://localhost:8000. Trang chỉ gọi các hàm RPC chỉ đọc (`sql/migrations/004_web.sql`); khóa công khai không đọc thẳng được bảng nào. Giao diện dùng token, font và lớp chuyển động của taste-skill (`web/assets/`, giấy phép MIT).
+
 ## Test
 
 ```powershell
 .venv\Scripts\python -m pytest -m "not slow and not db"   # nhanh
-.venv\Scripts\python -m pytest                            # đầy đủ (cần TEST_DATABASE_URL)
+.venv\Scripts\python -m pytest                            # đầy đủ (cần TEST_DATABASE_URL; slow tải model thật)
+node --test "web/tests/*.test.mjs"                        # giao diện
 ```
