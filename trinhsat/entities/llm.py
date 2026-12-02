@@ -1,0 +1,114 @@
+import json
+import re
+from typing import Literal
+
+from pydantic import BaseModel, Field, ValidationError
+
+
+class EntityOut(BaseModel):
+    name: str = Field(min_length=1, max_length=200)
+    type: Literal["PERSON", "ORG", "LOC"]
+
+
+class TopicsOut(BaseModel):
+    topics: list[str] = Field(default_factory=list)
+    events: list[str] = Field(default_factory=list)
+    entities: list[EntityOut] = Field(default_factory=list)
+
+
+class CanonItem(BaseModel):
+    id: int
+    name: str = Field(min_length=1, max_length=200)
+    type: Literal["PERSON", "ORG", "LOC", "EVENT", "TOPIC"]
+
+
+class CanonicalOut(BaseModel):
+    canonical: list[CanonItem]
+
+
+TOPICS_SYSTEM = """Bạn là hệ thống trích xuất thông tin từ tin tức tiếng Việt. Chỉ trả về JSON hợp lệ, không giải thích.
+Schema: {"topics": [string], "events": [string], "entities": [{"name": string, "type": "PERSON" | "ORG" | "LOC"}]}
+- topics: 1–3 chủ đề ngắn (tối đa 4 từ), ví dụ "Giá vàng", "Bóng đá", "Y tế".
+- events: 0–2 sự kiện cụ thể, mỗi sự kiện tối đa 12 từ, nêu ai/cái gì làm gì.
+- entities: người, tổ chức, địa danh quan trọng; dùng tên đầy đủ chính thức (ví dụ "Thành phố Hồ Chí Minh", không phải "TPHCM").
+- Chỉ dùng thông tin có trong bài. Viết tiếng Việt có dấu."""
+
+CANON_SYSTEM = """Bạn chuẩn hóa tên thực thể trong tin tức tiếng Việt. Chỉ trả về JSON hợp lệ, không giải thích.
+Schema: {"canonical": [{"id": integer, "name": string, "type": "PERSON" | "ORG" | "LOC" | "EVENT" | "TOPIC"}]}
+Với mỗi mục đầu vào, trả về đúng id đó kèm tên đầy đủ chuẩn và loại đúng. Ví dụ:
+"TPHCM" → "Thành phố Hồ Chí Minh" (LOC); "Giám đốc Công ty VinFast" → "VinFast" (ORG); "Ronaldo" → "Cristiano Ronaldo" (PERSON).
+Không thêm mục không có trong đầu vào. Viết tiếng Việt có dấu."""
+
+_FENCE = re.compile(r"```(?:json)?")
+
+
+def topics_prompt(title: str, body: str, max_chars: int = 4000) -> str:
+    return f"Tiêu đề: {title}\n\nNội dung:\n{body[:max_chars]}"
+
+
+def canon_prompt(items: list[dict]) -> str:
+    return json.dumps({"items": items}, ensure_ascii=False)
+
+
+def parse_json(text: str, model_cls):
+    t = _FENCE.sub("", text)
+    start, end = t.find("{"), t.rfind("}")
+    if start < 0 or end < start:
+        raise ValueError("không tìm thấy JSON")
+    return model_cls.model_validate_json(t[start : end + 1])
+
+
+def call_json(llm, system: str, user: str, model_cls, retries: int = 1):
+    msg = user
+    for _ in range(retries + 1):
+        text = llm.complete(system, msg)
+        try:
+            return parse_json(text, model_cls)
+        except (ValidationError, ValueError) as e:
+            msg = f"{user}\n\nLần trước bạn trả về JSON không hợp lệ ({str(e)[:300]}). Hãy trả lại đúng schema."
+    return None
+
+
+class BudgetExhausted(Exception):
+    pass
+
+
+class Budget:
+    def __init__(self, used: int, limit: int):
+        self.used = used
+        self.limit = limit
+
+    @property
+    def left(self) -> int:
+        return max(0, self.limit - self.used)
+
+    def take(self) -> None:
+        if self.left <= 0:
+            raise BudgetExhausted()
+        self.used += 1
+
+
+class BudgetedLlm:
+    def __init__(self, inner, budget: Budget, on_call):
+        self.inner = inner
+        self.budget = budget
+        self.on_call = on_call
+
+    def complete(self, system: str, user: str) -> str:
+        self.budget.take()
+        self.on_call()
+        return self.inner.complete(system, user)
+
+
+class AnthropicLlm:
+    def __init__(self, model: str, api_key: str | None = None, max_tokens: int = 1500):
+        import anthropic
+
+        self.client = anthropic.Anthropic(api_key=api_key, max_retries=2)
+        self.model = model
+        self.max_tokens = max_tokens
+
+    def complete(self, system: str, user: str) -> str:
+        msg = self.client.messages.create(model=self.model, max_tokens=self.max_tokens, system=system,
+                                          messages=[{"role": "user", "content": user}])
+        return "".join(b.text for b in msg.content if getattr(b, "type", "") == "text")
